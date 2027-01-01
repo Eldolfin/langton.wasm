@@ -23,6 +23,5 @@ langton.workspace = true
 console_error_panic_hook = { workspace = true, optional = true }
 wasm-bindgen.workspace = true
 
-# `--profile embed` is a custom cargo profile; wasm-pack reads the `custom` table for it.
-[package.metadata.wasm-pack.profile.custom]
+[package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-Oz", "--converge", "--strip-debug", "--strip-producers"]

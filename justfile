@@ -23,7 +23,9 @@ _build-embed out *args:
     set -euo pipefail
     cd crates/embed
     rm -rf {{ out }}
-    wasm-pack build --target web --no-typescript --profile embed --out-dir {{ out }} {{ args }}
+    # Size profile via `cargo --config` (works with wasm-pack 0.13 and 0.15), own target dir.
+    CARGO_TARGET_DIR=../../target/embed wasm-pack build --target web --no-typescript --release \
+        --out-dir {{ out }} -- --config size-profile.toml {{ args }}
     # wasm-bindgen glue is not minified; bundle the inline snippet into it and minify.
     esbuild="esbuild"
     command -v esbuild >/dev/null || esbuild="npx --yes esbuild@0.27.2"

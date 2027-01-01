@@ -79,7 +79,7 @@ Parametrized Langton's Ant simulator — Rust workspace (3 crates) compiled to W
 
 ```bash
 just build-web              # Build WASM (wasm-pack --target web)
-just build-embed            # Slim embed -> crates/embed/pkg (profile `embed`, esbuild-minified glue)
+just build-embed            # Slim embed -> crates/embed/pkg (size config crates/embed/size-profile.toml, target/embed, esbuild-minified glue)
 just build-embed-debug      # Embed with debug panel -> crates/embed/pkg-debug
 just build-web --dev        # Debug build
 just dev                    # Hot-reload dev server (entr + live-server)
@@ -98,4 +98,4 @@ just benchmark main 10 5    # Interleaved perf benchmark (PR vs main)
 - **Build image**: Custom Docker image cached by content hash of Dockerfile+mise.toml+pyproject.toml+uv.lock
 - **Codeberg CI**: Runs on `codeberg-medium` runners with custom container, NOT GitHub-hosted
 - **Release profile**: LTO + opt-level=3 + codegen-units=1 + wasm-opt -Oz (aggressive size optimization)
-- **Embed profile** (`[profile.embed]`): release + opt-level="z" (opt-level=3 for langton, canvas, engine: the hot path), used only by `just build-embed*`. Keep `format!`, float formatting, `url`, `gloo`, `web_sys::window()` and `.unwrap()` on JS results out of the embed path (canvas, engine, common, langton): each pulls KBs into the WASM or the JS glue
+- **Embed size config** (`crates/embed/size-profile.toml`, passed as `cargo --config` by `just build-embed*`, separate `target/embed` dir): release + opt-level="z", opt-level=3 for langton, canvas, engine (the hot path). Not a custom `[profile.*]` because the flake's wasm-pack 0.13 cannot build custom profiles. Keep `format!`, float formatting, `url`, `gloo`, `web_sys::window()` and `.unwrap()` on JS results out of the embed path (canvas, engine, common, langton): each pulls KBs into the WASM or the JS glue
