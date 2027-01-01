@@ -49,6 +49,23 @@ _build-embed out *args:
     for f in $workers $entries; do mv {{ out }}/$f.out {{ out }}/$f.js; done
     (cd {{ out }} && wc -c *.wasm *.js)
 
+# Build the 3D relief renderer (WebGL2, loaded on demand by a host) into crates/relief/pkg
+build-relief *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd crates/relief
+    rm -rf pkg
+    # Same size profile and target dir as the slim embed (see `_build-embed`).
+    CARGO_TARGET_DIR=../../target/embed wasm-pack build --target web --no-typescript --release \
+        -- --config ../embed/size-profile.toml {{ args }}
+    esbuild="esbuild"
+    command -v esbuild >/dev/null || esbuild="npx --yes esbuild@0.27.2"
+    # wasm-bindgen lists the inline snippet once per function the WASM imports as is: same module, harmless.
+    $esbuild pkg/langton_relief.js --bundle --minify --format=esm --log-level=warning \
+        --log-override:duplicate-object-key=silent --allow-overwrite --outfile=pkg/langton_relief.js
+    rm -rf pkg/snippets
+    wc -c pkg/langton_relief_bg.wasm pkg/langton_relief.js
+
 # Build optimised wasm with debug symbols retained (for profiling)
 build-web-profiling:
     cd crates/app && rm -rf pkg && wasm-pack build --target web --no-typescript --profile=release-with-debug --no-opt
@@ -140,7 +157,7 @@ dev:
     live-server --hard --host 127.0.0.1 --open='{{ DEV_PARAMS }}' crates/app &
 
 # Run end-to-end Playwright tests (Python)
-test-e2e *args: build-web build-embed build-embed-debug
+test-e2e *args: build-web build-embed build-embed-debug build-relief
     uv run --project tests pytest tests/ -n auto -v {{ args }}
 
 # deploy build-web to `pages` branch

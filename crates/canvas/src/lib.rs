@@ -617,6 +617,25 @@ impl Canvas {
             // a "2d" context is always a CanvasRenderingContext2D
             .map(JsCast::unchecked_into::<web_sys::CanvasRenderingContext2d>)
     }
+
+    /// Set the grid to `width`x`height` cells whatever the element's size, for
+    /// a caller that renders the cells itself (see [`Canvas::drain`]). Such a
+    /// canvas must not be flushed or resized.
+    pub fn set_grid(&mut self, width: usize, height: usize) {
+        self.last_cell_size = self.cell_size.borrow().get();
+        self.width = width;
+        self.height = height;
+        self.screen_height = height;
+        self.queue.clear();
+    }
+
+    /// Hand the queued draw calls (cell x, cell y, colour), in the order they
+    /// were made, to `draw` instead of drawing them, and empty the queue.
+    pub fn drain(&mut self, mut draw: impl FnMut(usize, usize, Color)) {
+        for call in self.queue.drain(..) {
+            draw(call.x, call.y, call.color);
+        }
+    }
 }
 
 #[cfg(test)]

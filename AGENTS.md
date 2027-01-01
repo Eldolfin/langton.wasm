@@ -16,8 +16,9 @@ Parametrized Langton's Ant simulator — Rust workspace (3 crates) compiled to W
 │   ├── langton/        # cdylib entry point: start_langton_ant(), Game, Ant, GameConfig
 │   ├── canvas/         # Canvas2D abstraction: queue-based batched rendering, dedup, color sort
 │   ├── debug_ui/       # Interactive param UI: sliders, URL persistence, mpsc channels (`ui` feature; no-op stub without it)
-│   └── embed/          # Slim cdylib for the CV site: Langton only, start(canvas, options) -> handle (README) + legacy start_langton_ant(), no debug UI unless `--features debug`
+│   ├── embed/          # Slim cdylib for the CV site: Langton only, start(canvas, options) -> handle (README) + legacy start_langton_ant(), no debug UI unless `--features debug`
 │   │   └── worker/     # JS for worker rendering: start-worker.js (slim), debug.js (panel), their workers, shim.js
+│   └── relief/         # POC cdylib, loaded on demand: the embed's Langton as a 3D relief in WebGL2 (`web-sys`, no 3D library), same options and handle as embed's `start()`, returns null without hardware WebGL2 (README); demo in index.html
 ├── tests/              # Python e2e: Playwright browser tests + benchmark scripts (NOT Rust)
 ├── .github/workflows/  # CI (fmt/test/clippy/e2e), benchmark (interleaved PR vs main), pages deploy
 ├── index.html          # Browser entry: imports WASM, calls start_langton_ant()
@@ -84,12 +85,13 @@ Parametrized Langton's Ant simulator — Rust workspace (3 crates) compiled to W
 just build-web              # Build WASM (wasm-pack --target web)
 just build-embed            # Slim embed -> crates/embed/pkg (size config crates/embed/size-profile.toml, target/embed, esbuild-minified glue)
 just build-embed-debug      # Embed with debug panel -> crates/embed/pkg-debug
+just build-relief           # 3D relief renderer -> crates/relief/pkg (same size config and target dir as the embed)
 just build-pkg              # npm package @codeberg/langton -> target/pkg (`.` slim, `./debug` with panel; template in crates/embed/npm; version from crates/langton/Cargo.toml)
 just build-web --dev        # Debug build
 just dev                    # Hot-reload dev server (entr + live-server)
 cargo test --verbose        # Run Rust unit tests
 cargo clippy --verbose -- -Dwarnings  # Lint (zero warnings enforced)
-just test-e2e               # Python Playwright e2e tests (E2E_PORT / E2E_EMBED_PORT override 8765/8766)
+just test-e2e               # Python Playwright e2e tests (E2E_PORT / E2E_EMBED_PORT / E2E_RELIEF_PORT override 8765/8766/8767)
 just benchmark main 10 5    # Interleaved perf benchmark (PR vs main)
 ```
 
@@ -103,3 +105,4 @@ just benchmark main 10 5    # Interleaved perf benchmark (PR vs main)
 - **Codeberg CI**: Runs on `codeberg-medium` runners with custom container, NOT GitHub-hosted
 - **Release profile**: LTO + opt-level=3 + codegen-units=1 + wasm-opt -Oz (aggressive size optimization)
 - **Embed size config** (`crates/embed/size-profile.toml`, passed as `cargo --config` by `just build-embed*`, separate `target/embed` dir): release + opt-level="z", opt-level=3 for langton, canvas, engine (the hot path). Not a custom `[profile.*]` because the flake's wasm-pack 0.13 cannot build custom profiles. Keep `format!`, float formatting (including `f64::clamp`, whose assert formats floats), `url`, `gloo`, `web_sys::window()` and `.unwrap()` on JS results out of the embed path (canvas, engine, common, langton): each pulls KBs into the WASM or the JS glue. The embed's JS API is hand-written `inline_js` over one opcode closure, not a `#[wasm_bindgen]` class (smaller glue)
+- **Relief renderer** (`crates/relief`): a copy of the embed's options/handle glue plus a WebGL2 renderer; it must not grow the slim embed (nothing of it is in `crates/embed`). The simulation draws into a `canvas::Canvas` used only as a queue (`set_grid`, `drain`): one draw call = one visit. Its 2D context is a detached 1x1 scratch canvas. No libm (`Math.sin`/`cos` once at start), no `format!`. e2e (`tests/test_relief.py`) runs on Chromium's software WebGL, which `start()` itself refuses: the test pages drop `failIfMajorPerformanceCaveat`

@@ -59,7 +59,8 @@ def http_server():
 @pytest.fixture(scope="session")
 def browser():
     with sync_playwright() as p:
-        br = p.chromium.launch(headless=True, args=["--window-size=1920,1080"])
+        # Software WebGL for the relief tests (newer Chromium asks for the flag).
+        br = p.chromium.launch(headless=True, args=["--window-size=1920,1080", "--enable-unsafe-swiftshader"])
         yield br
         br.close()
 

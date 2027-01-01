@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Langton's ant relief</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body { font: 16px/1.5 system-ui, sans-serif; background: var(--page); color: var(--ink); }
+    body.light { --page: #f6f5f1; --ink: #1c1b19; }
+    body.dark { --page: #131210; --ink: #ecebe6; }
+    #background { position: fixed; inset: 0; width: 100%; height: 100%; }
+    main { position: relative; max-width: 34rem; padding: 12vh 1.5rem; pointer-events: none; }
+    nav { position: fixed; right: 1rem; bottom: 1rem; display: flex; gap: .5rem; }
+    button { font: inherit; color: inherit; background: var(--page); border: 1px solid; border-radius: 4px; }
+    .bare main, .bare nav { display: none; }
+  </style>
+</head>
+
+<body class="light">
+  <canvas id="background"></canvas>
+  <main>
+    <h1>Relief renderer</h1>
+    <p>The same ant grid, seen at a slight angle: a cell rises a little each time an ant visits it.
+      Click or tap to add an ant.</p>
+    <p id="renderer"></p>
+  </main>
+  <nav>
+    <button id="theme">Theme</button>
+    <button id="pause">Pause</button>
+  </nav>
+  <script type="module">
+    // Demo host. URL parameters (read by this page, not by the module):
+    // `theme=dark`, `bare` (no text), `2d` (skip the relief), and any numeric
+    // option of start() (`cellSize=10`, `tilt=40`, `perspective=0`, ...) or
+    // `border`, `shade`, `light` colour (`shade=rgba(0,0,0,.2)`).
+    const params = new URLSearchParams(location.search);
+    const palettes = {
+      light: {
+        background: "#f6f5f1", cellOff: "#f6f5f1", border: "rgba(28, 27, 25, 0.05)",
+        antSaturation: 0.5, antLightness: 0.74,
+      },
+      dark: {
+        background: "#131210", cellOff: "#131210", border: "rgba(255, 255, 255, 0.04)",
+        antSaturation: 0.4, antLightness: 0.42,
+      },
+    };
+    let theme = params.get("theme") === "dark" ? "dark" : "light";
+    document.body.className = theme + (params.has("bare") ? " bare" : "");
+    // Start with some terrain: about 3.5 steps per cell of the 20px grid.
+    const initialSteps = Math.min(11500, Math.round(innerWidth * innerHeight / 400 * 3.5));
+    const options = { initialSteps, finalSpeed: 0.5, speedupFrames: 0, colors: palettes[theme] };
+    for (const [key, value] of params) if (value !== "" && !isNaN(value)) options[key] = +value;
+    for (const key of ["border", "shade", "light"])
+      if (params.get(key)) for (const palette of Object.values(palettes)) palette[key] = params.get(key);
+
+    const canvas = document.querySelector("#background");
+    // Host pattern: the relief is loaded on demand; when it returns null (no
+    // WebGL2) the canvas is untouched and the 2D embed takes it.
+    let ants = null;
+    if (!params.has("2d")) {
+      const relief = await import("./pkg/langton_relief.js");
+      await relief.default();
+      ants = relief.start(canvas, options);
+    }
+    document.querySelector("#renderer").textContent = ants ? "WebGL2 relief" : "2D fallback";
+    if (!ants) {
+      const flat = await import("../embed/pkg/langton_embed.js");
+      await flat.default();
+      ants = flat.start(canvas, options);
+    }
+
+    canvas.addEventListener("pointerdown", (e) => ants.spawnAnt(e.offsetX, e.offsetY));
+    document.querySelector("#theme").onclick = () => {
+      theme = theme === "dark" ? "light" : "dark";
+      document.body.classList.replace(theme === "dark" ? "light" : "dark", theme);
+      ants.setColors(palettes[theme]);
+    };
+    let paused = false;
+    document.querySelector("#pause").onclick = (e) => {
+      paused = !paused;
+      paused ? ants.pause() : ants.resume();
+      e.target.textContent = paused ? "Play" : "Pause";
+    };
+    window.ants = ants; // for the console and the tests
+  </script>
+</body>
+
+</html>

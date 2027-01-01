@@ -1,0 +1,27 @@
+[package]
+name = "langton-relief"
+description = "WASM entry: Langton's ant as a 3D relief (WebGL2), same handle API as the slim embed"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://codeberg.org/eldolfin/langton.wasm"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+canvas.workspace = true
+debug_ui.workspace = true
+engine.workspace = true
+langton.workspace = true
+wasm-bindgen.workspace = true
+web-sys = { workspace = true, features = [
+  "WebGl2RenderingContext",
+  "WebGlBuffer",
+  "WebGlProgram",
+  "WebGlShader",
+  "WebGlUniformLocation",
+] }
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Oz", "--converge", "--strip-debug", "--strip-producers"]

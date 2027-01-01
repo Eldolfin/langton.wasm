@@ -192,3 +192,65 @@ runs on the page.
 exported. `just build-embed-debug` builds the same module with the interactive
 `?debug` panel for `start_langton_ant()` into `crates/embed/pkg-debug`: call
 `init()` of `langton_embed.js`, then `start_langton_ant()` of `debug.js`.
+
+## 3D relief renderer (proof of concept)
+
+`just build-relief` builds a second, separate module into `crates/relief/pkg`
+(`langton_relief.js` + `langton_relief_bg.wasm`, about 44 KB + 9.5 KB): the
+same ant grid seen at a slight angle, where a cell rises a little each time an
+ant visits it. WebGL2 through `web-sys`, no 3D library, one instanced draw
+call. The slim embed does not contain it: a host loads it on demand, and falls
+back to the 2D embed when `start()` returns `null`. Demo: `crates/relief/index.html`
+(serve `crates/`, open `/relief/`). It is not in the npm package yet.
+
+```js
+const relief = await import("./relief/pkg/langton_relief.js");
+await relief.default();
+// null: no (hardware) WebGL2, the canvas is untouched; use the 2D embed on it
+const ants = relief.start(canvas, options) ?? start(canvas, options);
+```
+
+`start(canvas, options)` takes the options of the 2D embed and returns the
+same `Handle`, or `null`. It runs the same simulation; only the drawing
+differs. Extra options:
+
+```ts
+{
+  tilt?: number;        // camera tilt from the top-down view, in degrees, default 30 (0..75)
+  perspective?: number; // camera distance in CSS px (as in CSS), default 1600, at least
+                        // the canvas's height; 0 = no perspective
+  relief?: number;      // height, in cells, of a cell visited 40 times or more, default 3 (0..8)
+  colors?: {
+    shade?: string;     // what the faces turned away from the light take; its alpha is how much
+    light?: string;     // what a cell takes as it rises; its alpha is how much at full height
+  };
+}
+```
+
+- **Camera**: fixed, no motion. The grid's top row lies along the canvas's top
+  edge at `cellSize` px per cell (the 2D grid's columns), and the grid is tilted
+  away around that edge, so the rows nearer the bottom are closer and larger.
+  Anchoring at the top keeps the cells in place when the height changes (mobile
+  URL bar). `gridSize().rows` counts the rows of the tilted grid, a few of them
+  below the bottom edge.
+- **Height**: `relief * t * (2 - t)` with `t = min(visits, 40) / 40`: every
+  visit (and `seed`) raises the cell a little, less and less, and the step is
+  reached over 30 frames. Heights only grow.
+- **Colours**: a visited cell has the colour the 2D renderer gives it (the
+  ant's, or `cellOff`), fading to the background at the 2D rate
+  (`alphaRetention`, down to the same floor). `cellOff` defaults to the
+  background. `border` is a line on the cell's top (none by default; its alpha
+  is how strong). Defaults for `shade` and `light`: black at 18% and white at
+  80% on a light background, black at 38% and white at 10% on a dark one; with
+  a translucent background the border colour tells the theme (dark lines: light
+  page), else dark is assumed. `setColors` recolours every cell at once and
+  keeps heights and fades.
+- **Pixels**: the backing store is `devicePixelRatio` (at most 2) backing
+  pixels per CSS pixel, antialiased. `spawnAnt(x, y)` puts the ant on the cell
+  of the ground under that point; `startX`/`startY` are fractions of the canvas.
+- **Fallback**: `start()` returns `null`, before touching anything, when the
+  canvas cannot give a WebGL2 context (no WebGL2, or the canvas already has
+  another context) or would only give a software-rendered one
+  (`failIfMajorPerformanceCaveat`: a few frames per second on a full page).
+  Once `start()` has returned a handle the canvas is a WebGL canvas for good.
+  A lost WebGL context is not restored (the animation stops drawing).
