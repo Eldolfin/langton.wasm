@@ -3,6 +3,10 @@ name = "common"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+url = ["dep:url"]
+
 [dependencies]
-url.workspace = true
+url = { workspace = true, optional = true }
+wasm-bindgen.workspace = true
 web-sys.workspace = true

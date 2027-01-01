@@ -1,8 +1,10 @@
-use common::get_canvas_parent;
+use common::{get_canvas_parent, window};
 use debug_ui::Param;
 use std::{cell::RefCell, rc::Rc};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{console::warn_1, wasm_bindgen::prelude::*, window};
+use web_sys::{console::warn_1, wasm_bindgen::prelude::*};
+// `*_throw` instead of `unwrap`/`expect` on JS results: no `Debug` formatting of
+// `JsValue`, which keeps `debugString` out of the JS glue of the slim embed build.
 
 #[wasm_bindgen(inline_js = "
 export function batch_fill_rects(ctx, data) {
@@ -78,12 +80,30 @@ pub enum Color {
     Named(NamedColor),
 }
 impl Color {
+    // Hand-rolled instead of `format!`: keeps `core::fmt` integer/float
+    // formatting out of the slim WASM build (see crates/embed).
     pub fn to_css_color(self) -> String {
+        let mut s = String::with_capacity(24);
         match self {
-            Color::Rgb { r, g, b } => format!("#{r:0>2X}{g:0>2X}{b:0>2X}"),
-            Color::Rgba { r, g, b, a } => format!("rgba({r}, {g}, {b}, {})", a as f32 / 255.0),
-            Color::Named(named_color) => format!("{named_color:?}").to_lowercase(),
+            Color::Rgb { r, g, b } => {
+                s.push('#');
+                for c in [r, g, b] {
+                    push_hex_u8(&mut s, c);
+                }
+            }
+            Color::Rgba { r, g, b, a } => {
+                s.push_str("rgba(");
+                for c in [r, g, b] {
+                    push_dec(&mut s, c as u32);
+                    s.push_str(", ");
+                }
+                push_alpha(&mut s, a);
+                s.push(')');
+            }
+            Color::Named(NamedColor::White) => s.push_str("white"),
+            Color::Named(NamedColor::Black) => s.push_str("black"),
         }
+        s
     }
 
     fn invert(self) -> Self {
@@ -101,6 +121,42 @@ impl Color {
             },
             Color::Named(NamedColor::White) => Color::Named(NamedColor::Black),
             Color::Named(NamedColor::Black) => Color::Named(NamedColor::White),
+        }
+    }
+}
+
+fn push_hex_u8(s: &mut String, v: u8) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    s.push(HEX[(v >> 4) as usize] as char);
+    s.push(HEX[(v & 0xF) as usize] as char);
+}
+
+fn push_dec(s: &mut String, v: u32) {
+    if v >= 10 {
+        push_dec(s, v / 10);
+    }
+    s.push((b'0' + (v % 10) as u8) as char);
+}
+
+/// `a / 255` as a CSS number with up to 6 decimals (enough for the browser to
+/// recover the exact 8-bit alpha), trailing zeros trimmed.
+fn push_alpha(s: &mut String, a: u8) {
+    match a {
+        0 => s.push('0'),
+        255 => s.push('1'),
+        _ => {
+            let mut frac = (a as u32 * 1_000_000 + 127) / 255;
+            let mut digits = 6;
+            while frac.is_multiple_of(10) {
+                frac /= 10;
+                digits -= 1;
+            }
+            s.push_str("0.");
+            let mut div = 10u32.pow(digits - 1);
+            while div > 0 {
+                s.push((b'0' + (frac / div % 10) as u8) as char);
+                div /= 10;
+            }
         }
     }
 }
@@ -134,8 +190,11 @@ impl Canvas {
             panic!("Failed to get context 2d out of canvas!")
         };
 
-        let base_screen_height =
-            window().unwrap().inner_height().unwrap().as_f64().unwrap() as usize;
+        let base_screen_height = window()
+            .inner_height()
+            .unwrap_throw()
+            .as_f64()
+            .unwrap_throw() as usize;
         let base_screen_height = std::cmp::min(canvas.height() as usize, base_screen_height);
 
         Self {
@@ -163,7 +222,7 @@ impl Canvas {
         cell_border_size: Rc<RefCell<Param<usize>>>,
         cell_size: Rc<RefCell<Param<usize>>>,
     ) -> Self {
-        let context = Self::get_context(&element).expect("Failed to get context 2d");
+        let context = Self::get_context(&element).expect_throw("Failed to get context 2d");
         let base_screen_height = element.height() as usize;
 
         Self {
@@ -229,20 +288,24 @@ impl Canvas {
             // Wait for next animation frame
             let promise = web_sys::js_sys::Promise::new(&mut |resolve, _| {
                 window()
-                    .unwrap()
                     .request_animation_frame(&resolve)
-                    .expect("should register `requestAnimationFrame` OK");
+                    .expect_throw("should register `requestAnimationFrame` OK");
             });
-            JsFuture::from(promise).await.unwrap();
+            JsFuture::from(promise).await.unwrap_throw();
 
-            // Do one frame
-            self.calculate_size_if_needed();
-            let done = animation(self);
-            self.flush();
-            if done {
+            if self.render_frame(&mut animation) {
                 break;
             }
         }
+    }
+
+    /// Render one frame synchronously: resize if needed, run `frame`, flush.
+    /// For callers that drive `requestAnimationFrame` themselves.
+    pub fn render_frame<R>(&mut self, frame: impl FnOnce(&mut Canvas) -> R) -> R {
+        self.calculate_size_if_needed();
+        let ret = frame(self);
+        self.flush();
+        ret
     }
 
     pub fn clear(&mut self, color: Color) {
@@ -263,11 +326,9 @@ impl Canvas {
     }
 
     pub fn fill_canvas(&mut self, retention_factor: u8, bg_color: Option<Color>) {
-        // 1. Get and store the current globalCompositeOperation.
-        let original_gco = self
-            .context
-            .global_composite_operation()
-            .unwrap_or_else(|_err| "source-over".to_string());
+        // 1. Nothing else changes globalCompositeOperation on our canvas, so it is
+        //    "source-over" (the default) here and gets reset to it in step 6. Not
+        //    reading it back avoids a JS->WASM string copy per frame.
 
         // 2. Set globalCompositeOperation to "destination-in".
         let _ = self
@@ -305,8 +366,8 @@ impl Canvas {
             );
         }
 
-        // 6. Restore the original globalCompositeOperation.
-        let _ = self.context.set_global_composite_operation(&original_gco);
+        // 6. Restore the default globalCompositeOperation.
+        let _ = self.context.set_global_composite_operation("source-over");
     }
 
     fn optimise_queue(&mut self) {
@@ -414,20 +475,25 @@ impl Canvas {
     }
 
     fn create_canvas() -> Option<web_sys::HtmlCanvasElement> {
-        let document = web_sys::window()?.document()?;
-        let body = document.body().unwrap();
+        let document = window().document()?;
+        let body = document.body().unwrap_throw();
         let parent_el = get_canvas_parent()?;
         // FIXME: style is appended multiple times
-        let style = document.create_element("style").unwrap();
+        let style = document.create_element("style").unwrap_throw();
         style.set_text_content(Some(include_str!("./style.css")));
-        document.head().unwrap().append_child(&style).unwrap();
+        document
+            .head()
+            .unwrap_throw()
+            .append_child(&style)
+            .unwrap_throw();
         let canvas = document
             .create_element("canvas")
-            .unwrap()
-            .dyn_into::<web_sys::HtmlCanvasElement>()
-            .ok()?;
+            .unwrap_throw()
+            // `createElement("canvas")` always returns an HTMLCanvasElement;
+            // skipping the `instanceof` check saves JS glue.
+            .unchecked_into::<web_sys::HtmlCanvasElement>();
         canvas.set_id(common::HTML_ID_CANVAS);
-        parent_el.prepend_with_node_1(&canvas).unwrap();
+        parent_el.prepend_with_node_1(&canvas).unwrap_throw();
         let scroll_height = body.scroll_height() as u32;
         let canvas_height = if scroll_height > 0 {
             scroll_height
@@ -435,9 +501,19 @@ impl Canvas {
             warn_1(
             &"[LANGTON][CANVAS] body.scroll_height is 0, make sure to fully initialize the page before calling start_langton_ant otherwise the canvas might get cut off at the bottom".into()
         );
-            window().unwrap().inner_height().unwrap().as_f64().unwrap() as u32
+            window()
+                .inner_height()
+                .unwrap_throw()
+                .as_f64()
+                .unwrap_throw() as u32
         };
-        canvas.set_width(window().unwrap().inner_width().unwrap().as_f64().unwrap() as u32);
+        canvas.set_width(
+            window()
+                .inner_width()
+                .unwrap_throw()
+                .as_f64()
+                .unwrap_throw() as u32,
+        );
         canvas.set_height(canvas_height);
         Some(canvas)
     }
@@ -447,9 +523,9 @@ impl Canvas {
     ) -> Option<web_sys::CanvasRenderingContext2d> {
         canvas
             .get_context("2d")
-            .ok()??
-            .dyn_into::<web_sys::CanvasRenderingContext2d>()
-            .ok()
+            .ok()?
+            // a "2d" context is always a CanvasRenderingContext2D
+            .map(JsCast::unchecked_into::<web_sys::CanvasRenderingContext2d>)
     }
 }
 
@@ -465,6 +541,11 @@ mod tests {
     #[case(Color::Rgb{r: 1, g: 2, b: 3}, "#010203")]
     #[case(Color::Rgb{r: 0, g: 0, b: 0}, "#000000")]
     #[case(Color::Rgba{r: 1, g: 2, b: 3, a: 255}, "rgba(1, 2, 3, 1)")]
+    #[case(Color::Rgb{r: 0xAB, g: 0x0C, b: 0xD9}, "#AB0CD9")]
+    #[case(Color::Rgba{r: 0, g: 10, b: 255, a: 0}, "rgba(0, 10, 255, 0)")]
+    #[case(Color::Rgba{r: 0, g: 0, b: 0, a: 51}, "rgba(0, 0, 0, 0.2)")]
+    #[case(Color::Rgba{r: 0, g: 0, b: 0, a: 1}, "rgba(0, 0, 0, 0.003922)")]
+    #[case(Color::Rgba{r: 0, g: 0, b: 0, a: 251}, "rgba(0, 0, 0, 0.984314)")]
     pub fn test_color_to_css_string(#[case] color: Color, #[case] expected_str: &str) {
         assert_eq!(color.to_css_color(), expected_str);
     }

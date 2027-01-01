@@ -1,8 +1,20 @@
+//! Interactive parameter panel.
+//!
+//! With the `ui` feature (default) `DebugUI` builds the panel, persists params
+//! in the URL and registers shortcuts. Without it, `DebugUI` keeps the same API
+//! but is a no-op: every param is fixed to its default value. The slim embed
+//! build (`crates/embed`) uses the latter to drop the panel, `url` and `gloo`.
+
+#[cfg(feature = "ui")]
 use common::document;
+#[cfg(feature = "ui")]
 use common::window;
+#[cfg(feature = "ui")]
 use gloo::events::EventListener;
+#[cfg(feature = "ui")]
 use js_sys::Date;
 use num_traits::{FromPrimitive, Num, ToPrimitive};
+#[cfg(feature = "ui")]
 use std::collections::HashMap;
 use std::{
     cell::RefCell,
@@ -12,15 +24,20 @@ use std::{
     sync::{Arc, RwLock},
 };
 pub use web_sys;
+#[cfg(feature = "ui")]
 use web_sys::{
     Blob, BlobEvent, BlobPropertyBag, Document, Element, HtmlAnchorElement, HtmlInputElement,
     KeyboardEvent, MediaRecorder, MediaRecorderOptions, Url, wasm_bindgen::JsCast as _,
 };
 
+#[cfg(feature = "ui")]
 const URL_TAG_DEBUG: &str = "debug";
+#[cfg(feature = "ui")]
 const URL_TAG_ANIMATION: &str = "animation";
+#[cfg(feature = "ui")]
 const DEBUG_UI_URL_TAGS: &[&str] = &[URL_TAG_DEBUG, URL_TAG_ANIMATION];
 
+#[cfg(feature = "ui")]
 struct RecorderState {
     recorder: MediaRecorder,
     _data_listener: EventListener,
@@ -71,6 +88,7 @@ pub enum RestartMode {
     Full,
 }
 
+#[cfg(feature = "ui")]
 pub enum DebugUIState {
     Enabled {
         root: Element,
@@ -84,6 +102,7 @@ pub enum DebugUIState {
     },
 }
 
+#[cfg(feature = "ui")]
 impl DebugUIState {
     fn set_restart_mode(&mut self, mode: RestartMode) {
         match self {
@@ -100,6 +119,7 @@ impl DebugUIState {
     }
 }
 
+#[cfg(feature = "ui")]
 pub struct DebugUI {
     state: Rc<RefCell<DebugUIState>>,
     _shortcut_listener: EventListener,
@@ -155,6 +175,7 @@ impl<T: Num> Default for ParamParam<T, &str> {
 }
 
 impl<T: Copy> Param<T> {
+    #[cfg(feature = "ui")]
     fn new(value: T) -> (Arc<RwLock<T>>, Self) {
         let inner = Arc::new(RwLock::new(value));
         (Arc::clone(&inner), Self { inner })
@@ -180,6 +201,7 @@ impl<T: Copy> Clone for Param<T> {
 }
 
 pub struct StepCounter {
+    #[cfg(feature = "ui")]
     element: Option<Element>,
     count: u64,
 }
@@ -187,6 +209,7 @@ pub struct StepCounter {
 impl StepCounter {
     pub fn disabled() -> Self {
         Self {
+            #[cfg(feature = "ui")]
             element: None,
             count: 0,
         }
@@ -194,6 +217,7 @@ impl StepCounter {
 
     pub fn add_steps(&mut self, n: u64) {
         self.count += n;
+        #[cfg(feature = "ui")]
         if let Some(el) = &self.element {
             el.set_text_content(Some(&format!("Steps: {}", self.count)));
         }
@@ -201,6 +225,7 @@ impl StepCounter {
 
     pub fn reset(&mut self) {
         self.count = 0;
+        #[cfg(feature = "ui")]
         if let Some(el) = &self.element {
             el.set_text_content(Some("Steps: 0"));
         }
@@ -211,10 +236,12 @@ impl StepCounter {
     }
 }
 
+#[cfg(feature = "ui")]
 thread_local! {
     static HISTORY_PUSHED: RefCell<bool> = const { RefCell::new(false) };
 }
 
+#[cfg(feature = "ui")]
 fn push_or_replace_url(new_url: &str) {
     use common::window;
     use web_sys::wasm_bindgen::JsValue;
@@ -233,6 +260,7 @@ fn push_or_replace_url(new_url: &str) {
     });
 }
 
+#[cfg(feature = "ui")]
 fn modify_url_params(f: impl FnOnce(&mut HashMap<String, String>)) {
     let mut new_url = common::url();
     let mut params: HashMap<String, String> = new_url
@@ -247,6 +275,7 @@ fn modify_url_params(f: impl FnOnce(&mut HashMap<String, String>)) {
     push_or_replace_url(new_url.as_str());
 }
 
+#[cfg(feature = "ui")]
 fn add_url_param<T: Copy + ToString + FromStr + ToPrimitive + FromPrimitive + 'static>(
     key: &str,
     value: T,
@@ -256,6 +285,7 @@ fn add_url_param<T: Copy + ToString + FromStr + ToPrimitive + FromPrimitive + 's
         params.insert(key.into(), value.to_string());
     });
 }
+#[cfg(feature = "ui")]
 fn add_url_param_empty(key: &str) {
     modify_url_params(|params| {
         params.retain(|k, _| k != key);
@@ -263,22 +293,26 @@ fn add_url_param_empty(key: &str) {
     });
 }
 
+#[cfg(feature = "ui")]
 fn add_debug_url_param() {
     add_url_param_empty(URL_TAG_DEBUG);
 }
 
+#[cfg(feature = "ui")]
 fn remove_url_param(key: &str) {
     modify_url_params(|params| {
         params.retain(|k, _| k != key);
     });
 }
 
+#[cfg(feature = "ui")]
 fn remove_all_url_params_except(keys: &[&str]) {
     modify_url_params(|params| {
         params.retain(|k, _| keys.contains(&k.as_str()));
     });
 }
 
+#[cfg(feature = "ui")]
 impl DebugUI {
     fn register_shortcut(
         state: Rc<RefCell<DebugUIState>>,
@@ -1147,14 +1181,17 @@ impl DebugUI {
     }
 }
 
+#[cfg(feature = "ui")]
 fn reload() {
     window().location().reload().unwrap();
 }
 
+#[cfg(feature = "ui")]
 fn has_url_tag(tag: &str) -> bool {
     common::url().query_pairs().any(|param| param.0 == tag)
 }
 
+#[cfg(feature = "ui")]
 fn get_url_param(tag: &str) -> Option<String> {
     common::url()
         .query_pairs()
@@ -1162,6 +1199,7 @@ fn get_url_param(tag: &str) -> Option<String> {
         .map(|(_, value)| value.into_owned())
 }
 
+#[cfg(feature = "ui")]
 fn close_debug_ui(root: &Element, state: &Option<Rc<RefCell<DebugUIState>>>) {
     remove_url_param(URL_TAG_DEBUG);
     root.set_attribute("style", "display: none").unwrap();
@@ -1180,6 +1218,7 @@ fn close_debug_ui(root: &Element, state: &Option<Rc<RefCell<DebugUIState>>>) {
     }
 }
 
+#[cfg(feature = "ui")]
 impl Drop for DebugUI {
     fn drop(&mut self) {
         {
@@ -1193,6 +1232,7 @@ impl Drop for DebugUI {
     }
 }
 
+#[cfg(feature = "ui")]
 impl Scale {
     // these doc strings are only true for Logarithmic scale smh..
 
@@ -1233,9 +1273,71 @@ impl Scale {
     }
 }
 
+/// No-op stand-in used when the `ui` feature is off: same API, no DOM, no URL.
+#[cfg(not(feature = "ui"))]
+pub struct DebugUI {
+    needs_clear_shared: Rc<RefCell<bool>>,
+}
+
+#[cfg(not(feature = "ui"))]
+impl DebugUI {
+    pub fn new(_title: impl AsRef<str>) -> Self {
+        Self::headless()
+    }
+
+    pub fn headless() -> Self {
+        Self {
+            needs_clear_shared: Rc::new(RefCell::new(false)),
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        false
+    }
+
+    pub fn start_section<S: AsRef<str>>(&mut self, _title: S) {}
+
+    pub fn param<
+        T: Copy + ToString + FromStr + ToPrimitive + FromPrimitive + 'static,
+        S: AsRef<str> + Clone,
+    >(
+        &mut self,
+        p: ParamParam<T, S>,
+    ) -> Param<T> {
+        Param::fixed(p.default_value)
+    }
+
+    pub fn color_param(&mut self, _name: &str, default: DebugColor) -> Param<DebugColor> {
+        Param::fixed(default)
+    }
+
+    pub fn presets(&mut self, _presets: &[(&'static str, &'static str)]) {}
+
+    pub fn link(&mut self, _text: &str, _href: &str) {}
+
+    pub fn take_restart_mode(&mut self) -> Option<RestartMode> {
+        None
+    }
+
+    pub fn needs_clear(&self) -> Rc<RefCell<bool>> {
+        self.needs_clear_shared.clone()
+    }
+
+    pub fn step_counter(&mut self) -> StepCounter {
+        StepCounter::disabled()
+    }
+
+    pub fn add_footer(&mut self) {}
+
+    pub fn ai_impl_dropdown(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DebugColor, Scale, StepCounter};
+    #[cfg(feature = "ui")]
+    use super::Scale;
+    use super::{DebugColor, StepCounter};
+    #[cfg(feature = "ui")]
     use rstest::rstest;
 
     #[test]
@@ -1318,6 +1420,7 @@ mod tests {
         assert_eq!(original, recovered);
     }
 
+    #[cfg(feature = "ui")]
     #[rstest]
     #[case(Scale::Linear, 0.1, 0., 1000., 0.1)]
     #[case(Scale::Linear, 1000., 0., 0., 1000.)] // validation is not this function's job

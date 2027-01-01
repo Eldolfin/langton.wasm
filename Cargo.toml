@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.dependencies]
 common = { path = "./crates/common" }
 canvas = { version = "0.1.0", path = "./crates/canvas" }
-debug_ui = { version = "0.1.0", path = "./crates/debug_ui" }
+debug_ui = { version = "0.1.0", path = "./crates/debug_ui", default-features = false }
 engine = { version = "0.1.0", path = "./crates/engine" }
 engine_macros = { version = "0.1.0", path = "./crates/engine_macros" }
 langton = { version = "0.1.4", path = "./crates/langton" }
@@ -64,3 +64,9 @@ codegen-units = 1
 [profile.release-with-debug]
 inherits = "release"
 debug = true
+
+# Size-first profile for the slim embed (`just build-embed`). The full app
+# build keeps `release` (speed-first) unchanged.
+[profile.embed]
+inherits = "release"
+opt-level = "z"

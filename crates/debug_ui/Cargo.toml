@@ -3,12 +3,18 @@ name = "debug_ui"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["ui"]
+# Interactive parameter panel, URL persistence, shortcuts, recorder.
+# Without it, `DebugUI` is a no-op and every param is fixed to its default.
+ui = ["dep:gloo", "dep:url", "dep:js-sys", "common/url"]
+
 [dependencies]
-gloo.workspace = true
+gloo = { workspace = true, optional = true }
 num-traits.workspace = true
-url.workspace = true
+url = { workspace = true, optional = true }
 web-sys.workspace = true
-js-sys.workspace = true
+js-sys = { workspace = true, optional = true }
 common.workspace = true
 
 [dev-dependencies]

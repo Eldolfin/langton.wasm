@@ -8,6 +8,7 @@ edition = "2024"
 canvas.workspace = true
 common.workspace = true
 debug_ui.workspace = true
+wasm-bindgen.workspace = true
 
 [dev-dependencies]
 rstest = "0.26.1"

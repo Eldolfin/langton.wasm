@@ -79,6 +79,7 @@ name = "common"
 version = "0.1.0"
 dependencies = [
  "url",
+ "wasm-bindgen",
  "web-sys",
 ]
 
@@ -187,6 +188,7 @@ dependencies = [
  "common",
  "debug_ui",
  "rstest",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -438,6 +440,19 @@ dependencies = [
  "engine",
  "engine_macros",
  "rstest",
+]
+
+[[package]]
+name = "langton-embed"
+version = "0.1.0"
+dependencies = [
+ "canvas",
+ "common",
+ "console_error_panic_hook",
+ "debug_ui",
+ "engine",
+ "langton",
+ "wasm-bindgen",
 ]
 
 [[package]]
