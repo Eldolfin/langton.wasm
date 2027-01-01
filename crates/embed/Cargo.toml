@@ -1,0 +1,27 @@
+[package]
+name = "langton-embed"
+description = "Slim WASM embed: Langton's ant background only (no picker, no other animations)"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://codeberg.org/eldolfin/langton.wasm"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+# Debug-enabled artifact: interactive panel (`?debug`, Shift+I), URL params,
+# panic messages in the console. Off in the slim build.
+debug = ["debug_ui/ui", "dep:console_error_panic_hook"]
+
+[dependencies]
+canvas.workspace = true
+common.workspace = true
+debug_ui.workspace = true
+engine.workspace = true
+langton.workspace = true
+console_error_panic_hook = { workspace = true, optional = true }
+wasm-bindgen.workspace = true
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-Oz", "--converge", "--strip-debug", "--strip-producers"]

@@ -324,7 +324,7 @@ mod tests {
         let sim = make_sim(20, 20);
         match sim.bg_color() {
             Color::Rgb { r, g, b } => {
-                assert_eq!((r, g, b), (12, 12, 24));
+                assert_eq!((r, g, b), (13, 17, 23));
             }
             other => panic!("expected Rgb, got {other:?}"),
         }

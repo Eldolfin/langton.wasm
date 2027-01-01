@@ -12,6 +12,28 @@ help:
 build-web *args:
     cd crates/app && wasm-pack build --target web --no-typescript {{ args }}
 
+# Build the slim Langton-only embed into crates/embed/pkg (size-first, no debug UI)
+build-embed *args: (_build-embed "pkg" args)
+
+# Build the embed with the interactive debug panel (`?debug`) into crates/embed/pkg-debug
+build-embed-debug *args: (_build-embed "pkg-debug" "--features debug" args)
+
+_build-embed out *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd crates/embed
+    rm -rf {{ out }}
+    # Size profile via `cargo --config` (works with wasm-pack 0.13 and 0.15), own target dir.
+    CARGO_TARGET_DIR=../../target/embed wasm-pack build --target web --no-typescript --release \
+        --out-dir {{ out }} -- --config size-profile.toml {{ args }}
+    # wasm-bindgen glue is not minified; bundle the inline snippet into it and minify.
+    esbuild="esbuild"
+    command -v esbuild >/dev/null || esbuild="npx --yes esbuild@0.27.2"
+    $esbuild {{ out }}/langton_embed.js --bundle --minify --format=esm --log-level=warning \
+        --allow-overwrite --outfile={{ out }}/langton_embed.js
+    rm -rf {{ out }}/snippets
+    wc -c {{ out }}/langton_embed_bg.wasm {{ out }}/langton_embed.js
+
 # Build optimised wasm with debug symbols retained (for profiling)
 build-web-profiling:
     cd crates/app && rm -rf pkg && wasm-pack build --target web --no-typescript --profile=release-with-debug --no-opt
@@ -70,7 +92,7 @@ dev:
     live-server --hard --host 127.0.0.1 --open='{{ DEV_PARAMS }}' crates/app &
 
 # Run end-to-end Playwright tests (Python)
-test-e2e *args: build-web
+test-e2e *args: build-web build-embed build-embed-debug
     uv run --project tests pytest tests/ -n auto -v {{ args }}
 
 # deploy build-web to `pages` branch
@@ -115,7 +137,14 @@ build-push-build-image:
 ci:
     cargo fmt --check
     cargo clippy --verbose -- -Dwarnings
-    cargo test --verbose
+    # slim embed alone: debug_ui without its `ui` feature
+    cargo clippy --verbose -p langton-embed -- -Dwarnings
+    # Unit tests run on the host: .cargo/config.toml defaults to wasm32, whose
+    # test binaries cannot be executed. `app` and `debug_ui` are left out of the
+    # first run so debug_ui builds without `ui` (headless DebugUI needs no DOM);
+    # debug_ui's own tests run separately with its default features.
+    cargo test --verbose --target "$(rustc -vV | sed -n 's/^host: //p')" --workspace --exclude app --exclude debug_ui
+    cargo test --verbose --target "$(rustc -vV | sed -n 's/^host: //p')" -p debug_ui
 
 fix:
     cargo fmt

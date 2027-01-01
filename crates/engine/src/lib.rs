@@ -2,6 +2,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use canvas::{Canvas, Color};
 use debug_ui::{Param, StepCounter};
+use wasm_bindgen::UnwrapThrowExt;
 
 /// Core simulation trait. Object-safe: no associated functions returning Self.
 pub trait Simulation {
@@ -36,6 +37,8 @@ pub struct SimulationRunner<S: Simulation> {
     step_counter: Rc<RefCell<StepCounter>>,
     frame_counter: u64,
     step_accumulator: f64,
+    /// (height, width) at the previous frame
+    prev_canvas_size: (usize, usize),
 }
 
 impl<S: Simulation> SimulationRunner<S> {
@@ -54,58 +57,68 @@ impl<S: Simulation> SimulationRunner<S> {
             step_counter,
             frame_counter: 0,
             step_accumulator: 0.0,
+            prev_canvas_size: (0, 0),
         }
     }
 
     fn apply_background_and_clear(&mut self, canvas: &mut Canvas) {
-        let style = common::get_canvas_parent().unwrap().style();
+        let style = common::get_canvas_parent().unwrap_throw().style();
         style
             .set_property("background-color", &self.sim.bg_color().to_css_color())
-            .unwrap();
+            .unwrap_throw();
         self.sim.on_clear(canvas);
     }
 
-    pub async fn run(mut self, canvas: &mut Canvas, should_stop: Box<dyn Fn() -> bool>) {
+    /// Prepare `canvas` for this run: background color and clear.
+    pub fn start(&mut self, canvas: &mut Canvas) {
         // Tuple is (height, width) to match canvas API order; on_canvas_resize takes (width, height).
-        let mut prev_canvas_size = (canvas.height(), canvas.width());
+        self.prev_canvas_size = (canvas.height(), canvas.width());
         self.apply_background_and_clear(canvas);
+    }
 
-        let animation = move |canvas: &mut Canvas| {
-            if *self.needs_clear.borrow() {
-                self.apply_background_and_clear(canvas);
-                *self.needs_clear.borrow_mut() = false;
-            }
+    /// Advance the simulation by one animation frame. Does not flush `canvas`.
+    pub fn frame(&mut self, canvas: &mut Canvas) {
+        if *self.needs_clear.borrow() {
+            self.apply_background_and_clear(canvas);
+            *self.needs_clear.borrow_mut() = false;
+        }
 
-            self.frame_counter += 1;
-            let speedup = self.speed_config.speedup_frames.get() as f64;
-            let ratio = (self.frame_counter as f64 / speedup).clamp(0.0, 1.0);
-            let ratio = shit_ease_in(ratio, self.speed_config.speed_ease_in_power.get());
-            let step = self.speed_config.final_steps_per_frame.get() * ratio;
-            self.step_accumulator += step;
+        self.frame_counter += 1;
+        let speedup = self.speed_config.speedup_frames.get() as f64;
+        let ratio = (self.frame_counter as f64 / speedup).clamp(0.0, 1.0);
+        let ratio = shit_ease_in(ratio, self.speed_config.speed_ease_in_power.get());
+        let step = self.speed_config.final_steps_per_frame.get() * ratio;
+        self.step_accumulator += step;
 
-            let canvas_size = (canvas.height(), canvas.width());
-            if canvas_size != prev_canvas_size {
-                prev_canvas_size = canvas_size;
-                // .1 = width, .0 = height (tuple order is (height, width))
-                self.sim.on_canvas_resize(canvas_size.1, canvas_size.0);
-            }
+        let canvas_size = (canvas.height(), canvas.width());
+        if canvas_size != self.prev_canvas_size {
+            self.prev_canvas_size = canvas_size;
+            // .1 = width, .0 = height (tuple order is (height, width))
+            self.sim.on_canvas_resize(canvas_size.1, canvas_size.0);
+        }
 
-            let mut steps_this_frame: u64 = 0;
-            while self.step_accumulator >= 1.0 {
-                self.step_accumulator -= 1.0;
-                steps_this_frame += 1;
-                self.sim.step(canvas);
-            }
+        let mut steps_this_frame: u64 = 0;
+        while self.step_accumulator >= 1.0 {
+            self.step_accumulator -= 1.0;
+            steps_this_frame += 1;
+            self.sim.step(canvas);
+        }
 
-            self.step_counter.borrow_mut().add_steps(steps_this_frame);
-            canvas.fill_canvas(
-                self.render_config.alpha_retention_factor.get(),
-                Some(self.sim.bg_color()),
-            );
+        self.step_counter.borrow_mut().add_steps(steps_this_frame);
+        canvas.fill_canvas(
+            self.render_config.alpha_retention_factor.get(),
+            Some(self.sim.bg_color()),
+        );
+    }
 
-            should_stop()
-        };
-        canvas.play_animation(animation).await;
+    pub async fn run(mut self, canvas: &mut Canvas, should_stop: Box<dyn Fn() -> bool>) {
+        self.start(canvas);
+        canvas
+            .play_animation(move |canvas: &mut Canvas| {
+                self.frame(canvas);
+                should_stop()
+            })
+            .await;
     }
 }
 

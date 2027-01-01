@@ -1,0 +1,16 @@
+# Cargo config overrides applied by `just build-embed*` (`cargo --config <this file>`):
+# size-first `release` for the slim embed only. Passed on the command line instead
+# of a custom `[profile.embed]` because wasm-pack 0.13 (flake dev shell) cannot
+# build custom profiles. The recipe uses its own target dir (target/embed) so
+# these settings never mix with the app's speed-first `release` artifacts.
+[profile.release]
+opt-level = "z"
+
+# Hot simulation/render path stays speed-optimised (opt-level "z" there costs
+# up to 15% steps/s in the benchmark).
+[profile.release.package.langton]
+opt-level = 3
+[profile.release.package.canvas]
+opt-level = 3
+[profile.release.package.engine]
+opt-level = 3

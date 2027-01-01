@@ -55,6 +55,7 @@
               act
               cargo
               entr
+              esbuild
               just
               live-server
               lld

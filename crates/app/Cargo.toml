@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 engine.workspace = true
 canvas.workspace = true
-debug_ui.workspace = true
+debug_ui = { workspace = true, features = ["ui"] }
 langton.workspace = true
 dummy.workspace = true
 cube.workspace = true

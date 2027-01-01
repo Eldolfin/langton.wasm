@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <title>Langton's ant embed</title>
+</head>
+
+<body>
+  <script type="module">
+    // Host pattern for the slim embed: load the ~40KB build by default, and
+    // the debug-enabled build (interactive panel) only when `?debug` is set.
+    const debug = new URLSearchParams(location.search).has("debug");
+    const { default: init, start_langton_ant } = await import(
+      debug ? "./pkg-debug/langton_embed.js" : "./pkg/langton_embed.js"
+    );
+    await init();
+    start_langton_ant();
+  </script>
+</body>
+
+</html>
