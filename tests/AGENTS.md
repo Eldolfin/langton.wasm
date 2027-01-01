@@ -11,6 +11,7 @@ tests/
 ├── conftest.py                # Fixtures: http_server, browser, page, console error checking
 ├── test_langton.py            # 15 e2e tests: smoke, debug UI, live params, restart params
 ├── test_screenshots.py        # 7 screenshot tests: README preset configurations
+├── test_relief.py             # e2e of crates/relief (WebGL2 relief): serves crates/ on E2E_RELIEF_PORT, software WebGL
 ├── benchmark_interleaved.py   # Perf runner: swaps pkg dirs, measures steps/s per scenario
 ├── benchmark_scenarios.py     # Shared SCENARIOS dict (light/medium/heavy/ultra_heavy/full_retention)
 ├── benchmark_comment.py       # Posts benchmark comparison table to PR via Forgejo API

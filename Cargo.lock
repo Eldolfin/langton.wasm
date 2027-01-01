@@ -457,6 +457,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "langton-relief"
+version = "0.1.0"
+dependencies = [
+ "canvas",
+ "debug_ui",
+ "engine",
+ "langton",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "life"
 version = "0.1.0"
 dependencies = [
