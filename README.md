@@ -219,26 +219,3 @@ differs. Extra options:
   (`failIfMajorPerformanceCaveat`: a few frames per second on a full page).
   Once `start()` has returned a handle the canvas is a WebGL canvas for good.
   A lost WebGL context is not restored (the animation stops drawing).
-
-### CSS alternative (no extra module)
-
-Kept next to the relief for comparison (`crates/relief/index.html?css`): the
-2D embed's canvas tilted with CSS. No WebGL and not one more byte to load, but
-the grid stays flat: every drawn cell gets the same small front from a drop
-shadow, whatever its visit count.
-
-```css
-#background {
-  transform-origin: 50% 0;                        /* tilt around the top edge */
-  transform: perspective(1600px) rotateX(30deg);  /* still covers its box */
-  filter: drop-shadow(0 4px 0 #d9d7d0);           /* the cells' front; dark page: #070706 */
-}
-```
-
-```js
-start(canvas, { alphaRetention: 253, colors: { background: "transparent", cellOff: "#fdfcfa" } });
-```
-
-The drop shadow needs a transparent canvas background (the page shows between
-the cells). `pointerdown`'s `offsetX`/`offsetY` are still the canvas's own
-pixels, so `spawnAnt` needs no change.

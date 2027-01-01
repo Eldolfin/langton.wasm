@@ -15,15 +15,6 @@
     nav { position: fixed; right: 1rem; bottom: 1rem; display: flex; gap: .5rem; }
     button { font: inherit; color: inherit; background: var(--page); border: 1px solid; border-radius: 4px; }
     .bare main, .bare nav { display: none; }
-    /* The CSS alternative (`?css`): the 2D embed's canvas, tilted around its top edge like the
-       relief's camera. On a transparent background the drop shadow gives every drawn cell a front. */
-    #background.tilted {
-      transform-origin: 50% 0;
-      transform: perspective(1600px) rotateX(30deg);
-      filter: drop-shadow(0 4px 0 var(--front));
-    }
-    body.light { --front: #d9d7d0; }
-    body.dark { --front: #070706; }
   </style>
 </head>
 
@@ -41,8 +32,7 @@
   </nav>
   <script type="module">
     // Demo host. URL parameters (read by this page, not by the module):
-    // `theme=dark`, `bare` (no text), `2d` (skip the relief), `css` (the 2D
-    // embed tilted with CSS instead of the relief), and any numeric
+    // `theme=dark`, `bare` (no text), `2d` (skip the relief), and any numeric
     // option of start() (`cellSize=10`, `tilt=40`, `perspective=0`, ...) or
     // `border`, `shade`, `light` colour (`shade=rgba(0,0,0,.2)`).
     const params = new URLSearchParams(location.search);
@@ -66,24 +56,15 @@
       if (params.get(key)) for (const palette of Object.values(palettes)) palette[key] = params.get(key);
 
     const canvas = document.querySelector("#background");
-    // CSS alternative: no WebGL, no extra module. Cells on a transparent canvas (the page shows
-    // between them), a lighter tile where an ant has been, a slower fade so the tiles stay.
-    const css = params.has("css");
-    if (css) {
-      canvas.classList.add("tilted");
-      Object.assign(palettes.light, { background: "transparent", cellOff: "#fdfcfa" });
-      Object.assign(palettes.dark, { background: "transparent", cellOff: "#201f1c" });
-      options.alphaRetention ??= 253;
-    }
     // Host pattern: the relief is loaded on demand; when it returns null (no
     // WebGL2) the canvas is untouched and the 2D embed takes it.
     let ants = null;
-    if (!css && !params.has("2d")) {
+    if (!params.has("2d")) {
       const relief = await import("./pkg/langton_relief.js");
       await relief.default();
       ants = relief.start(canvas, options);
     }
-    document.querySelector("#renderer").textContent = ants ? "WebGL2 relief" : css ? "2D embed tilted with CSS" : "2D fallback";
+    document.querySelector("#renderer").textContent = ants ? "WebGL2 relief" : "2D fallback";
     if (!ants) {
       const flat = await import("../embed/pkg/langton_embed.js");
       await flat.default();

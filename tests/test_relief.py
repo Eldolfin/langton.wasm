@@ -314,25 +314,6 @@ def test_relief_demo_page(browser, relief_server):
     assert not pg._problems, "Console messages:\n" + "\n".join(pg._problems)
 
 
-def test_relief_demo_css_alternative(browser, relief_server):
-    """`?css`: the demo page runs the 2D embed on a canvas tilted with CSS
-    (no relief module), and a click still lands on the canvas."""
-    ctx, pg = _open(browser, "")
-    requests = []
-    pg.on("request", lambda r: requests.append(r.url))
-    pg.goto(f"{relief_server}/?css&initialSteps=500")
-    pg.wait_for_function("() => window.ants !== undefined", timeout=10_000)
-    assert pg.evaluate("document.querySelector('#renderer').textContent") == "2D embed tilted with CSS"
-    assert not any("langton_relief" in url for url in requests), requests
-    canvas = "document.querySelector('#background')"
-    assert "matrix3d" in pg.evaluate(f"getComputedStyle({canvas}).transform")
-    assert pg.evaluate(f"!!{canvas}.getContext('2d')")
-    pg.mouse.click(pg.evaluate("innerWidth") * 0.7, pg.evaluate("innerHeight") * 0.8)
-    assert pg.evaluate("ants.antCount()") == 3
-    ctx.close()
-    assert not pg._problems, "Console messages:\n" + "\n".join(pg._problems)
-
-
 def test_relief_glue_has_no_location_or_history():
     """Like the slim embed, the relief glue never references location or history."""
     glue = (REPO_ROOT / "crates" / "relief" / "pkg" / "langton_relief.js").read_text()
