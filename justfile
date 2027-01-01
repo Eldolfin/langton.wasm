@@ -41,12 +41,40 @@ build-web-profiling:
         crates/app/pkg/app_bg.wasm \
         -o crates/app/pkg/app_bg.wasm
 
-# Build app with wasm-pack for the bundlers
-build-pkg *args:
-    cd crates/app && rm -rf pkg && wasm-pack build --target bundler --scope codeberg {{ args }}
+# Build the npm package @codeberg/langton into target/pkg: `.` = slim embed, `./debug` = embed with the debug panel
+build-pkg:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    out="$PWD/target/pkg"
+    rm -rf "$out"
+    mkdir -p "$out"
+    esbuild="esbuild"
+    command -v esbuild >/dev/null || esbuild="npx --yes esbuild@0.27.2"
+    for entry in "slim:" "debug:--features debug"; do
+        name="${entry%%:*}"
+        features="${entry#*:}"
+        tmp="$PWD/target/pkg-$name"
+        rm -rf "$tmp"
+        (cd crates/embed && CARGO_TARGET_DIR=../../target/embed wasm-pack build --target bundler --no-typescript \
+            --release --out-dir "$tmp" -- --config size-profile.toml $features)
+        # The wasm imports `./langton_embed_bg.js` and the inline-JS snippets by path, so the files keep their
+        # names and places: minify each one in place (no bundling, so the snippets stay single instances).
+        mkdir -p "$out/$name"
+        cp -r "$tmp/snippets" "$out/$name/snippets"
+        cp "$tmp/langton_embed_bg.js" "$tmp/langton_embed.js" "$tmp/langton_embed_bg.wasm" "$out/$name/"
+        $esbuild "$out/$name/langton_embed_bg.js" "$out/$name"/snippets/*/inline*.js --minify --format=esm \
+            --log-level=warning --allow-overwrite --outdir="$out/$name" --outbase="$out/$name"
+        cp "crates/embed/npm/$name.d.ts" "$out/$name/langton_embed.d.ts"
+        rm -rf "$tmp"
+    done
+    version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/langton/Cargo.toml | head -1)"
+    sed "s/@VERSION@/$version/" crates/embed/npm/package.json > "$out/package.json"
+    cp README.md LICENSE CHANGELOG.md "$out/"
+    (cd "$out" && find . -type f | sort | xargs wc -c)
 
+# Publish target/pkg to the Codeberg npm registry (needs CODEBERG_REGISTRY_TOKEN, see crates/langton/.npmrc)
 publish-pkg: build-pkg
-    cd crates/app/pkg && npm publish --userconfig=../.npmrc
+    cd target/pkg && npm publish --userconfig=../../crates/langton/.npmrc
 
 # Run interleaved benchmark comparing current branch vs main.
 # Builds PR and main in parallel (separate worktree + target dir), then measures.

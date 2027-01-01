@@ -1,0 +1,40 @@
+{
+  "name": "@codeberg/langton",
+  "version": "@VERSION@",
+  "description": "Langton's ant on a canvas: a slim WASM build with a handle API, and a full build with the debug panel",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://codeberg.org/eldolfin/langton.wasm"
+  },
+  "exports": {
+    ".": {
+      "types": "./slim/langton_embed.d.ts",
+      "default": "./slim/langton_embed.js"
+    },
+    "./debug": {
+      "types": "./debug/langton_embed.d.ts",
+      "default": "./debug/langton_embed.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./slim/langton_embed.js",
+  "types": "./slim/langton_embed.d.ts",
+  "typesVersions": {
+    "*": {
+      "debug": ["./debug/langton_embed.d.ts"]
+    }
+  },
+  "files": [
+    "slim",
+    "debug",
+    "CHANGELOG.md"
+  ],
+  "sideEffects": [
+    "./slim/langton_embed.js",
+    "./slim/snippets/*",
+    "./debug/langton_embed.js",
+    "./debug/snippets/*"
+  ]
+}

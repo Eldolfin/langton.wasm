@@ -1,0 +1,56 @@
+# Changelog
+
+## 0.2.0
+
+The npm package `@codeberg/langton` now ships the slim embed by default.
+
+### Breaking changes for 0.1.x users
+
+- The default entry `@codeberg/langton` is the slim, Langton-only embed
+  (about 53 KB of WASM) with the handle API below. It no longer contains the
+  debug panel, the URL parameters or the other animations.
+- `start_langton_ant()` is still exported by the default entry (full-page
+  background, no debug panel). For the interactive debug panel (`?debug`) and
+  URL parameters, import `@codeberg/langton/debug`, whose `start_langton_ant()`
+  behaves like the 0.1.x one.
+- The package has an `exports` map: deep imports such as
+  `@codeberg/langton/langton_bg.wasm` no longer resolve.
+
+### API
+
+```ts
+// import { start } from "@codeberg/langton"
+function start(canvas: HTMLCanvasElement, options?: Options | null): Handle;
+function start_langton_ant(): void;
+
+interface Options {
+  ants?: number; cellSize?: number; cellBorder?: number; alphaRetention?: number;
+  startX?: number; startY?: number; finalSpeed?: number; speedupFrames?: number;
+  easeInPower?: number; initialSteps?: number; colors?: Colors;
+}
+interface Colors {
+  background?: string; cellOff?: string; border?: string;
+  antSaturation?: number; antLightness?: number;
+}
+interface Handle {
+  pause(): void; resume(): void; destroy(): void;
+  spawnAnt(x: number, y: number): void;
+  antCount(): number; setMaxAnts(n: number): void;
+  setColors(colors: Colors): void;
+  seed(bits: Uint8Array, width: number, height: number, cellX: number, cellY: number): void;
+  gridSize(): { cols: number; rows: number };
+}
+
+// import { start_langton_ant, start } from "@codeberg/langton/debug"
+function start_langton_ant(): void; // with the debug panel
+```
+
+See the README for the semantics of each option and method.
+
+### Packaging
+
+- Bundler target, ESM, with TypeScript declarations. The WASM is loaded with
+  the bundler's WASM ESM integration (e.g. `vite-plugin-wasm` in Vite).
+- The two builds are separate files (`slim/`, `debug/`): importing the default
+  entry never pulls the debug build into your bundle.
+- `just build-pkg` builds `target/pkg`; `just publish-pkg` publishes it.
