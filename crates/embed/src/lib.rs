@@ -38,7 +38,7 @@ use web_sys::{HtmlCanvasElement, ResizeObserver};
 //   in one f64; the numbers (saturation, lightness) pass as they are; NaN when
 //   absent or invalid. No colour parser in the WASM.
 #[wasm_bindgen(
-    inline_js = "const K='ants cellSize cellBorder alphaRetention startX startY finalSpeed speedupFrames easeInPower initialSteps'.split(' ');export function opt(o,i){const v=o==null?void 0:o[K[i]];return v==null?NaN:+v}let q;const N='background cellOff border antSaturation antLightness'.split(' ');export function col(o,i){const c=o==null?void 0:o.colors,v=c==null?void 0:c[N[i]];if(i>2)return v==null?NaN:+v;if(typeof v!='string'||!CSS.supports('color',v))return NaN;q??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});q.clearRect(0,0,1,1);q.fillStyle=v;q.fillRect(0,0,1,1);const d=q.getImageData(0,0,1,1).data;return d[0]*16777216+(d[1]<<16|d[2]<<8|d[3])}export function handle(f){return{pause(){f(0)},resume(){f(1)},destroy(){f(2)},spawnAnt(x,y){f(3,x,y)},antCount(){return f(4)},setMaxAnts(n){f(5,n)},setColors(c){c={colors:c};f(6,col(c,0),col(c,1),col(c,2),col(c,3),col(c,4))}}}"
+    inline_js = "const K='ants cellSize cellBorder alphaRetention startX startY finalSpeed speedupFrames easeInPower initialSteps'.split(' ');export function opt(o,i){const v=o==null?void 0:o[K[i]];return v==null?NaN:+v}let q;const N='background cellOff border antSaturation antLightness'.split(' ');export function col(o,i){const c=o==null?void 0:o.colors,v=c==null?void 0:c[N[i]];if(i>2)return v==null?NaN:+v;if(typeof v!='string'||!CSS.supports('color',v))return NaN;q??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});q.clearRect(0,0,1,1);q.fillStyle=v;q.fillRect(0,0,1,1);const d=q.getImageData(0,0,1,1).data;return d[0]*16777216+(d[1]<<16|d[2]<<8|d[3])}export function handle(f){return{pause(){f(0)},resume(){f(1)},destroy(){f(2)},spawnAnt(x,y){f(3,x,y)},antCount(){return f(4)},setMaxAnts(n){f(5,n)},setColors(c){c={colors:c};f(6,col(c,0),col(c,1),col(c,2),col(c,3),col(c,4))},seed(b,w,h,x,y){for(let i=0;i<b.length&&i<w*h;i++)b[i]&&f(7,x+i%w,y+(i/w|0))},gridSize(){return{cols:f(8),rows:f(9)}}}}"
 )]
 extern "C" {
     fn opt(options: &JsValue, index: u32) -> f64;
@@ -94,7 +94,7 @@ impl Options {
 
 /// Start the animation on a host-provided `canvas` and return its handle:
 /// `{ pause(), resume(), destroy(), spawnAnt(x, y), antCount(), setMaxAnts(n),
-/// setColors(colors) }`.
+/// setColors(colors), seed(bits, width, height, cellX, cellY), gridSize() }`.
 ///
 /// `options` is an optional object; every field is optional and defaults to
 /// what `start_langton_ant()` uses. See the README for the full contract.
@@ -123,6 +123,21 @@ pub fn start(canvas: HtmlCanvasElement, options: JsValue) -> JsValue {
             // `as` saturates: negative and NaN give 0.
             OP_SET_MAX_ANTS => instance.runner.sim_mut().set_max_ants(a as usize),
             OP_SET_COLORS => instance.set_colors([a, b, c, d, e]),
+            OP_SEED => {
+                // `!(>= 0)` also rejects NaN; `as` saturates.
+                if a >= 0.0
+                    && b >= 0.0
+                    && let Some(color) = instance.runner.sim_mut().seed(a as usize, b as usize)
+                {
+                    instance.canvas.fill_rect(a as usize, b as usize, color);
+                    // Paused: no frame will draw it.
+                    if instance.raf.is_none() {
+                        instance.canvas.flush();
+                    }
+                }
+            }
+            OP_COLS => return instance.runner.sim().grid_size().0 as f64,
+            OP_ROWS => return instance.runner.sim().grid_size().1 as f64,
             _ => {}
         }
         0.0
@@ -141,6 +156,9 @@ const OP_SPAWN_ANT: u32 = 3;
 const OP_ANT_COUNT: u32 = 4;
 const OP_SET_MAX_ANTS: u32 = 5;
 const OP_SET_COLORS: u32 = 6;
+const OP_SEED: u32 = 7;
+const OP_COLS: u32 = 8;
+const OP_ROWS: u32 = 9;
 
 /// Unpack a colour of `col()` (`r<<24|g<<16|b<<8|a`); NaN (absent) is `None`.
 fn unpack_color(v: f64) -> Option<Color> {
