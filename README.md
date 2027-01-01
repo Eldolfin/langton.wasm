@@ -52,7 +52,18 @@ function start(canvas: HTMLCanvasElement, options?: {
   speedupFrames?: number;  // ramp-up length in frames, default 1300
   easeInPower?: number;    // ramp-up curve, default 2.5
   initialSteps?: number;   // steps run synchronously before start() returns, default 0
+  colors?: Colors;         // palette, default: the dark-grey look below
 }): Handle;
+
+// CSS colour strings for the first three (any syntax the browser parses),
+// numbers in 0..1 for the last two. Every field is optional.
+interface Colors {
+  background?: string;     // default #1E1E1E; may be "transparent"
+  cellOff?: string;        // cells an ant turned off, default = background
+  border?: string;         // cell borders, default: inverse of each cell's colour
+  antSaturation?: number;  // default 0.3
+  antLightness?: number;   // default 0.7
+}
 
 interface Handle {
   pause(): void;
@@ -61,6 +72,7 @@ interface Handle {
   spawnAnt(x: number, y: number): void; // CSS px from the canvas's top-left corner
   antCount(): number;
   setMaxAnts(n: number): void;
+  setColors(colors: Colors): void;      // omitted or invalid fields keep their value
 }
 ```
 
@@ -84,6 +96,19 @@ Behaviour:
   **oldest** ant first. Points outside the canvas are ignored.
   `setMaxAnts(n)` removes the oldest ants beyond `n`; with `0` there are no
   ants and `spawnAnt` does nothing.
+- **Colours**: `options.colors` sets the palette from the first frame,
+  `setColors(colors)` changes it at any time (also while paused), without
+  touching the simulation: the step count, the ants and which cells are set
+  stay as they are. A colour string is normalised by a 2D canvas, so any CSS
+  syntax works; a value the browser rejects (or that is not a string, or a
+  `var()`) is ignored and keeps the current one. On `setColors` the canvas is
+  cleared and every cell an ant has set is redrawn at once in the new palette
+  (ants are recoloured by their hue): no haze of the old palette is left, the
+  fade of old pixels is not kept. `background: "transparent"` (or any
+  translucent colour) replaces the pixels instead of blending with them, and
+  the per-frame fade (`alphaRetention`) then fades towards transparent, so the
+  page shows through. For a dark page use e.g.
+  `{ background: "#131210", border: "rgba(255,255,255,.12)", antSaturation: 1, antLightness: 0.6 }`.
 - **Pause**: `pause()` cancels the pending animation frame, the canvas keeps
   its last frame; `resume()` continues where it stopped (the speed ramp-up
   does not restart). Both are idempotent. A hidden tab needs nothing: the browser stops

@@ -17,7 +17,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use canvas::Canvas;
+use canvas::{Canvas, Color};
 #[cfg(feature = "debug")]
 use debug_ui::{DebugUI, ParamParam, RestartMode};
 use debug_ui::{Param, StepCounter};
@@ -31,13 +31,19 @@ use web_sys::{HtmlCanvasElement, ResizeObserver};
 // - `opt` reads `options[K[i]]` as a number, NaN when absent: one numeric
 //   import instead of a getter (or a JS->WASM string) per option;
 // - `handle` builds the handle as a plain object over one Rust closure taking
-//   an opcode (`OP_*`), instead of a `#[wasm_bindgen]` class (~800 B of glue).
+//   an opcode (`OP_*`), instead of a `#[wasm_bindgen]` class (~800 B of glue);
+// - `col` reads `options.colors[N[i]]`: a CSS colour string is normalised by a
+//   2D canvas (`fillStyle` parses every syntax the browser knows, `CSS.supports`
+//   rejects what it would silently ignore) and packed as `r<<24|g<<16|b<<8|a`
+//   in one f64; the numbers (saturation, lightness) pass as they are; NaN when
+//   absent or invalid. No colour parser in the WASM.
 #[wasm_bindgen(
-    inline_js = "const K='ants cellSize cellBorder alphaRetention startX startY finalSpeed speedupFrames easeInPower initialSteps'.split(' ');export function opt(o,i){const v=o==null?void 0:o[K[i]];return v==null?NaN:+v}export function handle(f){return{pause(){f(0)},resume(){f(1)},destroy(){f(2)},spawnAnt(x,y){f(3,x,y)},antCount(){return f(4)},setMaxAnts(n){f(5,n)}}}"
+    inline_js = "const K='ants cellSize cellBorder alphaRetention startX startY finalSpeed speedupFrames easeInPower initialSteps'.split(' ');export function opt(o,i){const v=o==null?void 0:o[K[i]];return v==null?NaN:+v}let q;const N='background cellOff border antSaturation antLightness'.split(' ');export function col(o,i){const c=o==null?void 0:o.colors,v=c==null?void 0:c[N[i]];if(i>2)return v==null?NaN:+v;if(typeof v!='string'||!CSS.supports('color',v))return NaN;q??=document.createElement('canvas').getContext('2d',{willReadFrequently:true});q.clearRect(0,0,1,1);q.fillStyle=v;q.fillRect(0,0,1,1);const d=q.getImageData(0,0,1,1).data;return d[0]*16777216+(d[1]<<16|d[2]<<8|d[3])}export function handle(f){return{pause(){f(0)},resume(){f(1)},destroy(){f(2)},spawnAnt(x,y){f(3,x,y)},antCount(){return f(4)},setMaxAnts(n){f(5,n)},setColors(c){c={colors:c};f(6,col(c,0),col(c,1),col(c,2),col(c,3),col(c,4))}}}"
 )]
 extern "C" {
     fn opt(options: &JsValue, index: u32) -> f64;
     fn handle(op: &JsValue) -> JsValue;
+    fn col(options: &JsValue, index: u32) -> f64;
 }
 
 /// `start()` options; defaults are the ones of `start_langton_ant()`.
@@ -52,6 +58,9 @@ struct Options {
     speedup_frames: usize,
     ease_in_power: f64,
     initial_steps: u64,
+    /// `colors`: background, cellOff, border, antSaturation, antLightness
+    /// (NaN = default).
+    colors: [f64; 5],
 }
 
 impl Options {
@@ -78,12 +87,14 @@ impl Options {
             speedup_frames: get(7, 1300.0, 0.0, 1e9) as usize,
             ease_in_power: get(8, 2.5, 0.0, 100.0),
             initial_steps: get(9, 0.0, 0.0, 1e9) as u64,
+            colors: std::array::from_fn(|i| col(options, i as u32)),
         }
     }
 }
 
 /// Start the animation on a host-provided `canvas` and return its handle:
-/// `{ pause(), resume(), destroy(), spawnAnt(x, y), antCount(), setMaxAnts(n) }`.
+/// `{ pause(), resume(), destroy(), spawnAnt(x, y), antCount(), setMaxAnts(n),
+/// setColors(colors) }`.
 ///
 /// `options` is an optional object; every field is optional and defaults to
 /// what `start_langton_ant()` uses. See the README for the full contract.
@@ -94,7 +105,7 @@ pub fn start(canvas: HtmlCanvasElement, options: JsValue) -> JsValue {
     let shared = start_with(canvas, Options::read(&options));
     // Owned by the JS handle (freed when it is garbage collected). After
     // `destroy()` the instance is gone and every operation is a no-op.
-    let op = Closure::<dyn FnMut(u32, f64, f64) -> f64>::new(move |op, a, b| {
+    let op = Closure::<Op>::new(move |op, a, b, c, d, e| {
         let mut slot = shared.borrow_mut();
         let Some(instance) = slot.as_mut() else {
             return 0.0;
@@ -111,12 +122,16 @@ pub fn start(canvas: HtmlCanvasElement, options: JsValue) -> JsValue {
             OP_ANT_COUNT => return instance.runner.sim().ant_count() as f64,
             // `as` saturates: negative and NaN give 0.
             OP_SET_MAX_ANTS => instance.runner.sim_mut().set_max_ants(a as usize),
+            OP_SET_COLORS => instance.set_colors([a, b, c, d, e]),
             _ => {}
         }
         0.0
     });
     handle(&op.into_js_value())
 }
+
+// The `handle` closure: an opcode and up to 5 numbers (`setColors` needs 5).
+type Op = dyn FnMut(u32, f64, f64, f64, f64, f64) -> f64;
 
 // Opcodes of the `handle` closure, in the order of the JS snippet above.
 const OP_PAUSE: u32 = 0;
@@ -125,6 +140,36 @@ const OP_DESTROY: u32 = 2;
 const OP_SPAWN_ANT: u32 = 3;
 const OP_ANT_COUNT: u32 = 4;
 const OP_SET_MAX_ANTS: u32 = 5;
+const OP_SET_COLORS: u32 = 6;
+
+/// Unpack a colour of `col()` (`r<<24|g<<16|b<<8|a`); NaN (absent) is `None`.
+fn unpack_color(v: f64) -> Option<Color> {
+    (!v.is_nan()).then(|| {
+        let n = v as u32;
+        let (r, g, b, a) = ((n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8, n as u8);
+        if a == 255 {
+            Color::Rgb { r, g, b }
+        } else {
+            Color::Rgba { r, g, b, a }
+        }
+    })
+}
+
+/// Apply `colors` (background, cellOff, border, antSaturation, antLightness;
+/// NaN = unchanged) to the simulation and the canvas. Cells are not redrawn.
+fn apply_colors(game: &mut Game, surface: &mut Canvas, colors: [f64; 5]) {
+    // `max`/`min`, not `f64::clamp` (see `Options::read`); NaN -> None before.
+    #[allow(clippy::manual_clamp)]
+    let unit = |v: f64| (!v.is_nan()).then(|| v.max(0.0).min(1.0) as f32);
+    game.set_colors(
+        unpack_color(colors[0]),
+        unpack_color(colors[1]),
+        (unit(colors[3]), unit(colors[4])),
+    );
+    if let Some(border) = unpack_color(colors[2]) {
+        surface.set_border_color(Some(border));
+    }
+}
 
 fn start_with(canvas: HtmlCanvasElement, options: Options) -> Shared {
     let config = GameConfig {
@@ -160,6 +205,7 @@ fn start_with(canvas: HtmlCanvasElement, options: Options) -> Shared {
         surface.width(),
         surface.height(),
     );
+    apply_colors(&mut game, &mut surface, options.colors);
     game.set_max_ants(options.ants.max(DEFAULT_MAX_ANTS));
     game.balance_ants(&surface);
     let mut runner = SimulationRunner::new(
@@ -279,6 +325,16 @@ impl Instance {
         // frame (matters while paused). Alpha 255 keeps every existing pixel.
         let bg = self.runner.sim().bg_color();
         self.canvas.fill_canvas(255, Some(bg));
+    }
+
+    /// New palette (NaN = keep): recolour the ants, clear the canvas (no haze
+    /// of the old palette, also when it was opaque and the new one is not) and
+    /// redraw the cells now, whether the loop runs or not.
+    fn set_colors(&mut self, colors: [f64; 5]) {
+        let game = self.runner.sim_mut();
+        apply_colors(game, &mut self.canvas, colors);
+        game.repaint(&mut self.canvas);
+        self.canvas.flush();
     }
 
     fn spawn_ant(&mut self, x: f64, y: f64) {
