@@ -32,7 +32,22 @@ _build-embed out *args:
     $esbuild {{ out }}/langton_embed.js --bundle --minify --format=esm --log-level=warning \
         --allow-overwrite --outfile={{ out }}/langton_embed.js
     rm -rf {{ out }}/snippets
-    wc -c {{ out }}/langton_embed_bg.wasm {{ out }}/langton_embed.js
+    # Worker files: each one is self-contained next to the glue (`start-worker.js` and the
+    # debug entry only load `langton_embed.js` lazily / by reference, so it is not copied in).
+    cp worker/*.js {{ out }}/
+    if [ "{{ out }}" = pkg ]; then workers=worker entries=start-worker; else workers=panel-worker entries=debug; fi
+    for f in $workers; do
+        # No `import.meta.url` in there, or bundlers would emit the WASM once more for the worker.
+        $esbuild {{ out }}/$f.js --bundle --minify --format=esm --log-level=warning \
+            --define:import.meta.url=self.location.href --outfile={{ out }}/$f.out
+    done
+    for f in $entries; do
+        $esbuild {{ out }}/$f.js --bundle --minify --format=esm --log-level=warning \
+            --external:./langton_embed.js --outfile={{ out }}/$f.out
+    done
+    for f in $(cd worker && ls *.js); do rm {{ out }}/$f; done
+    for f in $workers $entries; do mv {{ out }}/$f.out {{ out }}/$f.js; done
+    (cd {{ out }} && wc -c *.wasm *.js)
 
 # Build the 3D relief renderer (WebGL2, loaded on demand by a host) into crates/relief/pkg
 build-relief *args:
@@ -59,7 +74,7 @@ build-web-profiling:
         -o crates/app/pkg/app_bg.wasm
 
 # Build the npm package @codeberg/langton into target/pkg: `.` = slim embed, `./debug` = embed with the debug panel
-build-pkg:
+build-pkg: build-embed build-embed-debug
     #!/usr/bin/env bash
     set -euo pipefail
     out="$PWD/target/pkg"
@@ -82,6 +97,11 @@ build-pkg:
         $esbuild "$out/$name/langton_embed_bg.js" "$out/$name"/snippets/*/inline*.js --minify --format=esm \
             --log-level=warning --allow-overwrite --outdir="$out/$name" --outbase="$out/$name"
         cp "crates/embed/npm/$name.d.ts" "$out/$name/langton_embed.d.ts"
+        [ "$name" = debug ] || cp crates/embed/npm/start-worker.d.ts "$out/$name/"
+        # The worker files come from the web build and load this build's WASM, so it must be the same.
+        web=crates/embed/pkg; [ "$name" = debug ] && web=crates/embed/pkg-debug
+        cmp "$web/langton_embed_bg.wasm" "$out/$name/langton_embed_bg.wasm"
+        (cd "$web" && cp $(ls *.js | grep -v '^langton_embed.js$') "$out/$name/")
         rm -rf "$tmp"
     done
     version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/langton/Cargo.toml | head -1)"

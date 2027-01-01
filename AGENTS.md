@@ -17,6 +17,7 @@ Parametrized Langton's Ant simulator — Rust workspace (3 crates) compiled to W
 │   ├── canvas/         # Canvas2D abstraction: queue-based batched rendering, dedup, color sort
 │   ├── debug_ui/       # Interactive param UI: sliders, URL persistence, mpsc channels (`ui` feature; no-op stub without it)
 │   ├── embed/          # Slim cdylib for the CV site: Langton only, start(canvas, options) -> handle (README) + legacy start_langton_ant(), no debug UI unless `--features debug`
+│   │   └── worker/     # JS for worker rendering: start-worker.js (slim), debug.js (panel), their workers, shim.js
 │   └── relief/         # POC cdylib, loaded on demand: the embed's Langton as a 3D relief in WebGL2 (`web-sys`, no 3D library), same options and handle as embed's `start()`, returns null without hardware WebGL2 (README); demo in index.html
 ├── tests/              # Python e2e: Playwright browser tests + benchmark scripts (NOT Rust)
 ├── .github/workflows/  # CI (fmt/test/clippy/e2e), benchmark (interleaved PR vs main), pages deploy
@@ -33,6 +34,8 @@ Parametrized Langton's Ant simulator — Rust workspace (3 crates) compiled to W
 | Rendering pipeline | `crates/canvas/src/lib.rs` | Queue → optimise_queue() → flush(). Dedup + skip unchanged + sort by color |
 | Adding a parameter | `crates/langton/src/lib.rs` | Add `debug_ui.param(ParamParam{...})`, wire into GameConfig |
 | URL param persistence | `crates/debug_ui/src/lib.rs` | add_url_param(), remove_url_param() via History.pushState |
+| Worker rendering | `crates/embed/worker/*.js` | The slim WASM runs unchanged in the worker: `shim.js` fakes the DOM bits the glue duck-types. A new DOM API in canvas/embed needs a shim there. Page side mirrors `antCount`/`gridSize` rules |
+| Debug panel in a worker | `crates/embed/src/lib.rs` | `start_panel` (page) sends `Params::values` to `PanelSim` (worker); a new parameter must be added to `values` and `set` |
 | Benchmark scenarios | `tests/benchmark_scenarios.py` | Shared SCENARIOS dict, all benchmark scripts import from here |
 | CI debugging | See CLAUDE.md | `fj actions tasks`, curl logs. Job indices: fmt=0, check=1, clippy=2, e2e=3 |
 

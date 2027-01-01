@@ -278,6 +278,12 @@ impl Canvas {
         self.remove_on_drop = false;
     }
 
+    /// Height in pixels of the visible part of a canvas taller than the screen
+    /// (`screen_height()`), when this `Canvas` cannot ask the window (worker).
+    pub fn set_screen_height(&mut self, pixels: usize) {
+        self.base_screen_height = pixels.min(self.canvas_height);
+    }
+
     /// Fixed colour for the cell borders (`None`: inverse of each cell's colour).
     /// Takes effect on the cells drawn from now on.
     pub fn set_border_color(&mut self, color: Option<Color>) {
@@ -555,7 +561,6 @@ impl Canvas {
     /// sized to the window width and the body's scroll height.
     pub fn create_canvas() -> Option<web_sys::HtmlCanvasElement> {
         let document = window().document()?;
-        let body = document.body().unwrap_throw();
         let parent_el = get_canvas_parent()?;
         // FIXME: style is appended multiple times
         let style = document.create_element("style").unwrap_throw();
@@ -573,8 +578,17 @@ impl Canvas {
             .unchecked_into::<web_sys::HtmlCanvasElement>();
         canvas.set_id(common::HTML_ID_CANVAS);
         parent_el.prepend_with_node_1(&canvas).unwrap_throw();
+        let (width, height) = Self::page_size();
+        canvas.set_width(width);
+        canvas.set_height(height);
+        Some(canvas)
+    }
+
+    /// Size in pixels of a full-page canvas: window width, body scroll height.
+    pub fn page_size() -> (u32, u32) {
+        let body = window().document().unwrap_throw().body().unwrap_throw();
         let scroll_height = body.scroll_height() as u32;
-        let canvas_height = if scroll_height > 0 {
+        let height = if scroll_height > 0 {
             scroll_height
         } else {
             warn_1(
@@ -586,15 +600,12 @@ impl Canvas {
                 .as_f64()
                 .unwrap_throw() as u32
         };
-        canvas.set_width(
-            window()
-                .inner_width()
-                .unwrap_throw()
-                .as_f64()
-                .unwrap_throw() as u32,
-        );
-        canvas.set_height(canvas_height);
-        Some(canvas)
+        let width = window()
+            .inner_width()
+            .unwrap_throw()
+            .as_f64()
+            .unwrap_throw() as u32;
+        (width, height)
     }
 
     fn get_context(

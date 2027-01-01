@@ -19,7 +19,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use canvas::{Canvas, Color};
 #[cfg(feature = "debug")]
-use debug_ui::{DebugUI, ParamParam, RestartMode};
+use debug_ui::{DebugColor, DebugUI, ParamParam, RestartMode};
 use debug_ui::{Param, StepCounter};
 use engine::{RenderConfig, Simulation, SimulationRunner, SpeedConfig};
 use langton::{Game, GameConfig};
@@ -434,28 +434,24 @@ pub fn start_langton_ant() {
     request_animation_frame(callback.borrow().as_ref().unwrap_throw());
 }
 
+/// Everything the panel controls, shared with the running simulation.
 #[cfg(feature = "debug")]
-struct Embed {
-    debug_ui: DebugUI,
+struct Params {
     config: Rc<RefCell<GameConfig>>,
-    cell_size: Rc<RefCell<Param<usize>>>,
-    cell_border_size: Rc<RefCell<Param<usize>>>,
-    speed_config: SpeedConfig,
-    alpha_retention_factor: Param<u8>,
-    step_counter: Rc<RefCell<StepCounter>>,
-    needs_clear: Rc<RefCell<bool>>,
-    canvas: Option<Canvas>,
-    runner: Option<SimulationRunner<Game>>,
+    speed: SpeedConfig,
+    alpha_retention: Param<u8>,
 }
 
+/// The values of [`Params`], to send them to another thread (see `values`).
 #[cfg(feature = "debug")]
-impl Embed {
-    fn new() -> Self {
-        let mut debug_ui = DebugUI::new("Langton's ant parameters");
+type ParamValues = [f64; 13];
+
+#[cfg(feature = "debug")]
+impl Params {
+    /// Build the panel's sections; the values follow its sliders.
+    fn from_panel(debug_ui: &mut DebugUI) -> Self {
         debug_ui.presets(langton::LANGTON_PRESETS);
-        let game_config = GameConfig::new(&mut debug_ui);
-        let cell_size = Rc::new(RefCell::new(game_config.cell_size.clone()));
-        let cell_border_size = Rc::new(RefCell::new(game_config.cell_border_size.clone()));
+        let config = Rc::new(RefCell::new(GameConfig::new(debug_ui)));
 
         // Same parameters and defaults as `start_langton` in crates/app.
         debug_ui.start_section("Animation Speed");
@@ -479,30 +475,125 @@ impl Embed {
             step_size: 0.1,
             ..Default::default()
         });
-        let alpha_retention_factor = debug_ui.param(ParamParam {
+        let alpha_retention = debug_ui.param(ParamParam {
             name: "alpha retention",
             default_value: 251,
             range: 0..=255,
             ..Default::default()
         });
-
         debug_ui.add_footer();
-
-        let step_counter = Rc::new(RefCell::new(debug_ui.step_counter()));
-        let needs_clear = debug_ui.needs_clear();
-        let mut embed = Self {
-            debug_ui,
-            config: Rc::new(RefCell::new(game_config)),
-            cell_size,
-            cell_border_size,
-            speed_config: SpeedConfig {
+        Self {
+            config,
+            speed: SpeedConfig {
                 final_steps_per_frame,
                 speedup_frames,
                 speed_ease_in_power,
             },
-            alpha_retention_factor,
-            step_counter,
+            alpha_retention,
+        }
+    }
+
+    /// No panel: `set` changes the values.
+    fn fixed(values: &ParamValues) -> Self {
+        let params = Self {
+            config: Rc::new(RefCell::new(GameConfig::with_defaults())),
+            speed: SpeedConfig {
+                final_steps_per_frame: Param::fixed(0.0),
+                speedup_frames: Param::fixed(0),
+                speed_ease_in_power: Param::fixed(0.0),
+            },
+            alpha_retention: Param::fixed(0),
+        };
+        params.set(values);
+        params
+    }
+
+    /// Current values, in the order `set` reads them.
+    fn values(&self) -> ParamValues {
+        let c = self.config.borrow();
+        let color = c.common_cell_color.get();
+        [
+            c.start_x_rel.get() as f64,
+            c.start_y_rel.get() as f64,
+            c.num_ants.get() as f64,
+            c.ant_color_saturation.get() as f64,
+            c.ant_color_brightness.get() as f64,
+            c.cell_size.get() as f64,
+            c.cell_border_size.get() as f64,
+            u32::from_be_bytes([0, color.r, color.g, color.b]) as f64,
+            c.seed.get() as f64,
+            self.speed.final_steps_per_frame.get(),
+            self.speed.speedup_frames.get() as f64,
+            self.speed.speed_ease_in_power.get(),
+            self.alpha_retention.get() as f64,
+        ]
+    }
+
+    fn set(&self, v: &ParamValues) {
+        let c = self.config.borrow();
+        let [_, r, g, b] = (v[7] as u32).to_be_bytes();
+        c.start_x_rel.set(v[0] as f32);
+        c.start_y_rel.set(v[1] as f32);
+        c.num_ants.set(v[2] as usize);
+        c.ant_color_saturation.set(v[3] as f32);
+        c.ant_color_brightness.set(v[4] as f32);
+        c.cell_size.set(v[5] as usize);
+        c.cell_border_size.set(v[6] as usize);
+        c.common_cell_color.set(DebugColor { r, g, b });
+        c.seed.set(v[8] as u32);
+        self.speed.final_steps_per_frame.set(v[9]);
+        self.speed.speedup_frames.set(v[10] as usize);
+        self.speed.speed_ease_in_power.set(v[11]);
+        self.alpha_retention.set(v[12] as u8);
+    }
+
+    fn canvas_params(&self) -> [Rc<RefCell<Param<usize>>>; 2] {
+        let c = self.config.borrow();
+        [&c.cell_border_size, &c.cell_size].map(|p| Rc::new(RefCell::new(p.clone())))
+    }
+
+    fn runner(
+        &self,
+        canvas: &Canvas,
+        needs_clear: Rc<RefCell<bool>>,
+        step_counter: Rc<RefCell<StepCounter>>,
+    ) -> SimulationRunner<Game> {
+        SimulationRunner::new(
+            Game::new(self.config.clone(), canvas.width(), canvas.height()),
+            SpeedConfig {
+                final_steps_per_frame: self.speed.final_steps_per_frame.clone(),
+                speedup_frames: self.speed.speedup_frames.clone(),
+                speed_ease_in_power: self.speed.speed_ease_in_power.clone(),
+            },
+            RenderConfig {
+                alpha_retention_factor: self.alpha_retention.clone(),
+            },
             needs_clear,
+            step_counter,
+        )
+    }
+}
+
+/// Panel and simulation on the same thread.
+#[cfg(feature = "debug")]
+struct Embed {
+    debug_ui: DebugUI,
+    params: Params,
+    step_counter: Rc<RefCell<StepCounter>>,
+    canvas: Option<Canvas>,
+    runner: Option<SimulationRunner<Game>>,
+}
+
+#[cfg(feature = "debug")]
+impl Embed {
+    fn new() -> Self {
+        let mut debug_ui = DebugUI::new(PANEL_TITLE);
+        let params = Params::from_panel(&mut debug_ui);
+        let step_counter = Rc::new(RefCell::new(debug_ui.step_counter()));
+        let mut embed = Self {
+            debug_ui,
+            params,
+            step_counter,
             canvas: None,
             runner: None,
         };
@@ -516,25 +607,14 @@ impl Embed {
         if mode == RestartMode::Full || self.canvas.is_none() {
             // Drop (and remove) the old canvas before creating the new one.
             self.canvas = None;
-            self.canvas = Some(Canvas::new(
-                self.cell_border_size.clone(),
-                self.cell_size.clone(),
-            ));
+            let [border, cell] = self.params.canvas_params();
+            self.canvas = Some(Canvas::new(border, cell));
         }
         let canvas = self.canvas.as_mut().unwrap_throw();
         self.step_counter.borrow_mut().reset();
-        let game = Game::new(self.config.clone(), canvas.width(), canvas.height());
-        let mut runner = SimulationRunner::new(
-            game,
-            SpeedConfig {
-                final_steps_per_frame: self.speed_config.final_steps_per_frame.clone(),
-                speedup_frames: self.speed_config.speedup_frames.clone(),
-                speed_ease_in_power: self.speed_config.speed_ease_in_power.clone(),
-            },
-            RenderConfig {
-                alpha_retention_factor: self.alpha_retention_factor.clone(),
-            },
-            self.needs_clear.clone(),
+        let mut runner = self.params.runner(
+            canvas,
+            self.debug_ui.needs_clear(),
             self.step_counter.clone(),
         );
         runner.start(canvas);
@@ -548,5 +628,167 @@ impl Embed {
         if let Some(mode) = self.debug_ui.take_restart_mode() {
             self.restart(mode);
         }
+    }
+}
+
+#[cfg(feature = "debug")]
+const PANEL_TITLE: &str = "Langton's ant parameters";
+
+// The worker as seen from the page (crates/embed/worker/debug.js).
+#[cfg(feature = "debug")]
+#[wasm_bindgen]
+extern "C" {
+    pub type PanelWorker;
+    /// (Re)start the simulation; `canvas` is given once, the first time.
+    #[wasm_bindgen(method)]
+    fn start(
+        this: &PanelWorker,
+        canvas: Option<HtmlCanvasElement>,
+        params: &[f64],
+        width: u32,
+        height: u32,
+        screen_height: f64,
+    );
+    #[wasm_bindgen(method)]
+    fn set(this: &PanelWorker, params: &[f64]);
+    #[wasm_bindgen(method)]
+    fn clear(this: &PanelWorker);
+    /// Steps since the last (re)start, as last reported.
+    #[wasm_bindgen(method)]
+    fn steps(this: &PanelWorker) -> f64;
+}
+
+/// Same page as [`start_langton_ant`], with the animation in `worker`: only the
+/// panel runs here, and sends what changed once per frame.
+#[cfg(feature = "debug")]
+#[wasm_bindgen]
+pub fn start_panel(worker: PanelWorker) {
+    console_error_panic_hook::set_once();
+
+    let mut debug_ui = DebugUI::new(PANEL_TITLE);
+    let params = Params::from_panel(&mut debug_ui);
+    let mut step_counter = debug_ui.step_counter();
+    let needs_clear = debug_ui.needs_clear();
+
+    let element = Canvas::create_canvas().unwrap_throw();
+    let mut size = (element.width(), element.height());
+    let mut sent = params.values();
+    let start = move |worker: &PanelWorker, canvas, values: &ParamValues, size: (u32, u32)| {
+        let screen = common::window().inner_height().unwrap_throw();
+        worker.start(
+            canvas,
+            values,
+            size.0,
+            size.1,
+            screen.as_f64().unwrap_throw(),
+        );
+        show_background(values);
+    };
+    start(&worker, Some(element.clone()), &sent, size);
+
+    let callback: Rc<RefCell<Option<Callback>>> = Rc::new(RefCell::new(None));
+    let next = callback.clone();
+    *callback.borrow_mut() = Some(Closure::new(move || {
+        let values = params.values();
+        if let Some(mode) = debug_ui.take_restart_mode() {
+            if mode == RestartMode::Full {
+                // A transferred canvas is resized by the worker, not recreated.
+                // Measure the page without it.
+                element.set_hidden(true);
+                size = Canvas::page_size();
+                element.set_hidden(false);
+            }
+            step_counter.reset();
+            start(&worker, None, &values, size);
+        } else if values != sent {
+            worker.set(&values);
+        }
+        sent = values;
+        if needs_clear.replace(false) {
+            worker.clear();
+            show_background(&values);
+        }
+        let steps = worker.steps() as u64;
+        if steps < step_counter.get_count() {
+            step_counter.reset();
+        }
+        if steps > step_counter.get_count() {
+            step_counter.add_steps(steps - step_counter.get_count());
+        }
+        request_animation_frame(next.borrow().as_ref().unwrap_throw());
+    }));
+    request_animation_frame(callback.borrow().as_ref().unwrap_throw());
+}
+
+/// The page behind the canvas gets the background colour on (re)start and clear.
+#[cfg(feature = "debug")]
+fn show_background(values: &ParamValues) {
+    let [_, r, g, b] = (values[7] as u32).to_be_bytes();
+    common::get_canvas_parent()
+        .unwrap_throw()
+        .style()
+        .set_property("background-color", &Color::Rgb { r, g, b }.to_css_color())
+        .unwrap_throw();
+}
+
+/// Worker side of [`start_panel`]: the simulation on a transferred canvas.
+#[cfg(feature = "debug")]
+#[wasm_bindgen]
+pub struct PanelSim {
+    params: Params,
+    needs_clear: Rc<RefCell<bool>>,
+    step_counter: Rc<RefCell<StepCounter>>,
+    canvas: Canvas,
+    runner: SimulationRunner<Game>,
+}
+
+#[cfg(feature = "debug")]
+#[wasm_bindgen]
+impl PanelSim {
+    /// `canvas` is an `OffscreenCanvas`: the glue only duck-types it.
+    #[wasm_bindgen(constructor)]
+    pub fn new(
+        canvas: HtmlCanvasElement,
+        params: &[f64],
+        width: u32,
+        height: u32,
+        screen_height: f64,
+    ) -> Self {
+        console_error_panic_hook::set_once();
+        let params = Params::fixed(params.try_into().unwrap_throw());
+        canvas.set_width(width);
+        canvas.set_height(height);
+        let [border, cell] = params.canvas_params();
+        let mut canvas = Canvas::new_with_element(canvas, border, cell);
+        canvas.keep_element_on_drop();
+        canvas.set_screen_height(screen_height as usize);
+        let needs_clear = Rc::new(RefCell::new(false));
+        let step_counter = Rc::new(RefCell::new(StepCounter::disabled()));
+        let mut runner = params
+            .runner(&canvas, needs_clear.clone(), step_counter.clone())
+            .without_parent_background();
+        runner.start(&mut canvas);
+        Self {
+            params,
+            needs_clear,
+            step_counter,
+            canvas,
+            runner,
+        }
+    }
+
+    pub fn set(&self, params: &[f64]) {
+        self.params.set(params.try_into().unwrap_throw());
+    }
+
+    pub fn clear(&self) {
+        self.needs_clear.replace(true);
+    }
+
+    /// Run and draw one frame; returns the steps done since the start.
+    pub fn frame(&mut self) -> f64 {
+        let runner = &mut self.runner;
+        self.canvas.render_frame(|canvas| runner.frame(canvas));
+        self.step_counter.borrow().get_count() as f64
     }
 }

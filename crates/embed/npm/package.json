@@ -13,9 +13,13 @@
       "types": "./slim/langton_embed.d.ts",
       "default": "./slim/langton_embed.js"
     },
+    "./worker": {
+      "types": "./slim/start-worker.d.ts",
+      "default": "./slim/start-worker.js"
+    },
     "./debug": {
       "types": "./debug/langton_embed.d.ts",
-      "default": "./debug/langton_embed.js"
+      "default": "./debug/debug.js"
     },
     "./package.json": "./package.json"
   },
@@ -23,6 +27,7 @@
   "types": "./slim/langton_embed.d.ts",
   "typesVersions": {
     "*": {
+      "worker": ["./slim/start-worker.d.ts"],
       "debug": ["./debug/langton_embed.d.ts"]
     }
   },
@@ -33,8 +38,10 @@
   ],
   "sideEffects": [
     "./slim/langton_embed.js",
+    "./slim/worker.js",
     "./slim/snippets/*",
     "./debug/langton_embed.js",
+    "./debug/panel-worker.js",
     "./debug/snippets/*"
   ]
 }

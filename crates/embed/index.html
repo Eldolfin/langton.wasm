@@ -11,10 +11,12 @@
     // Host pattern for the slim embed: load the ~40KB build by default, and
     // the debug-enabled build (interactive panel) only when `?debug` is set.
     const debug = new URLSearchParams(location.search).has("debug");
-    const { default: init, start_langton_ant } = await import(
+    const { default: init, ...slim } = await import(
       debug ? "./pkg-debug/langton_embed.js" : "./pkg/langton_embed.js"
     );
     await init();
+    // The debug entry runs the animation in a worker (or here when it cannot).
+    const { start_langton_ant } = debug ? await import("./pkg-debug/debug.js") : slim;
     start_langton_ant();
   </script>
 </body>
