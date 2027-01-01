@@ -19,7 +19,8 @@ env:
 
 jobs:
   benchmark:
-    runs-on: docker
+    runs-on: codeberg-medium
+    timeout-minutes: 30
     container: codeberg.org/eldolfin/langton.wasm/build-image:3d2ea6ea6f6a48ca
     steps:
       - name: Checkout PR (full history)
