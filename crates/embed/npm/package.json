@@ -1,7 +1,7 @@
 {
   "name": "@codeberg/langton",
   "version": "@VERSION@",
-  "description": "Langton's ant on a canvas: a slim WASM build with a handle API, and a full build with the debug panel",
+  "description": "Langton's ant on a canvas: a slim WASM build with a handle API, a 3D relief renderer, and a full build with the debug panel",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -17,6 +17,10 @@
       "types": "./slim/start-worker.d.ts",
       "default": "./slim/start-worker.js"
     },
+    "./relief": {
+      "types": "./relief/langton_relief.d.ts",
+      "default": "./relief/langton_relief.js"
+    },
     "./debug": {
       "types": "./debug/langton_embed.d.ts",
       "default": "./debug/debug.js"
@@ -28,18 +32,22 @@
   "typesVersions": {
     "*": {
       "worker": ["./slim/start-worker.d.ts"],
+      "relief": ["./relief/langton_relief.d.ts"],
       "debug": ["./debug/langton_embed.d.ts"]
     }
   },
   "files": [
     "slim",
     "debug",
+    "relief",
     "CHANGELOG.md"
   ],
   "sideEffects": [
     "./slim/langton_embed.js",
     "./slim/worker.js",
     "./slim/snippets/*",
+    "./relief/langton_relief.js",
+    "./relief/snippets/*",
     "./debug/langton_embed.js",
     "./debug/panel-worker.js",
     "./debug/snippets/*"

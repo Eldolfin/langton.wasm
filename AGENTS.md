@@ -86,7 +86,7 @@ just build-web              # Build WASM (wasm-pack --target web)
 just build-embed            # Slim embed -> crates/embed/pkg (size config crates/embed/size-profile.toml, target/embed, esbuild-minified glue)
 just build-embed-debug      # Embed with debug panel -> crates/embed/pkg-debug
 just build-relief           # 3D relief renderer -> crates/relief/pkg (same size config and target dir as the embed)
-just build-pkg              # npm package @codeberg/langton -> target/pkg (`.` slim, `./debug` with panel; template in crates/embed/npm; version from crates/langton/Cargo.toml)
+just build-pkg              # npm package @codeberg/langton -> target/pkg (`.` slim, `./relief` 3D relief, `./debug` with panel; template in crates/embed/npm; version from crates/langton/Cargo.toml)
 just build-web --dev        # Debug build
 just dev                    # Hot-reload dev server (entr + live-server)
 cargo test --verbose        # Run Rust unit tests
