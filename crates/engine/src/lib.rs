@@ -39,6 +39,9 @@ pub struct SimulationRunner<S: Simulation> {
     step_accumulator: f64,
     /// (height, width) at the previous frame
     prev_canvas_size: (usize, usize),
+    /// Paint the background colour on the shared canvas parent element
+    /// (`start_langton_ant` pages). Off for hosts that own the canvas.
+    style_parent: bool,
 }
 
 impl<S: Simulation> SimulationRunner<S> {
@@ -58,14 +61,31 @@ impl<S: Simulation> SimulationRunner<S> {
             frame_counter: 0,
             step_accumulator: 0.0,
             prev_canvas_size: (0, 0),
+            style_parent: true,
         }
     }
 
+    /// Never touch any element other than the canvas (embed `start()` API).
+    pub fn without_parent_background(mut self) -> Self {
+        self.style_parent = false;
+        self
+    }
+
+    pub fn sim(&self) -> &S {
+        &self.sim
+    }
+
+    pub fn sim_mut(&mut self) -> &mut S {
+        &mut self.sim
+    }
+
     fn apply_background_and_clear(&mut self, canvas: &mut Canvas) {
-        let style = common::get_canvas_parent().unwrap_throw().style();
-        style
-            .set_property("background-color", &self.sim.bg_color().to_css_color())
-            .unwrap_throw();
+        if self.style_parent {
+            let style = common::get_canvas_parent().unwrap_throw().style();
+            style
+                .set_property("background-color", &self.sim.bg_color().to_css_color())
+                .unwrap_throw();
+        }
         self.sim.on_clear(canvas);
     }
 

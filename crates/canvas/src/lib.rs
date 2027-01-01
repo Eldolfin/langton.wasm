@@ -24,9 +24,25 @@ export function batch_fill_rects(ctx, data) {
         i += 8;
     }
 }
+// Resize the backing store (which clears it) and draw the old pixels back.
+// GPU-side copy through a scratch canvas: no getImageData readback.
+export function resize_keeping_pixels(c, ctx, w, h) {
+    const o = new OffscreenCanvas(c.width, c.height);
+    o.getContext('2d').drawImage(c, 0, 0);
+    c.width = w;
+    c.height = h;
+    ctx.drawImage(o, 0, 0);
+}
 ")]
 extern "C" {
     fn batch_fill_rects(ctx: &web_sys::CanvasRenderingContext2d, data: &js_sys::Uint16Array);
+    #[wasm_bindgen(catch)]
+    fn resize_keeping_pixels(
+        canvas: &web_sys::HtmlCanvasElement,
+        ctx: &web_sys::CanvasRenderingContext2d,
+        width: u32,
+        height: u32,
+    ) -> Result<(), JsValue>;
 }
 
 pub struct Canvas {
@@ -58,11 +74,15 @@ pub struct Canvas {
     last_cell_size: usize,
     /// Persistent buffer for flush, reused across frames to avoid per-frame allocation
     flush_buf: Vec<u16>,
+    /// Remove the element from the DOM on drop (false for host-owned canvases)
+    remove_on_drop: bool,
 }
 
 impl Drop for Canvas {
     fn drop(&mut self) {
-        self.element.remove();
+        if self.remove_on_drop {
+            self.element.remove();
+        }
     }
 }
 
@@ -214,6 +234,7 @@ impl Canvas {
             screen_height: 0,
             last_cell_size: 0,
             flush_buf: vec![],
+            remove_on_drop: true,
         }
     }
 
@@ -242,7 +263,43 @@ impl Canvas {
             screen_height: 0,
             last_cell_size: 0,
             flush_buf: vec![],
+            remove_on_drop: true,
         }
+    }
+
+    /// Leave the element (and its pixels) in place when this `Canvas` is dropped.
+    pub fn keep_element_on_drop(&mut self) {
+        self.remove_on_drop = false;
+    }
+
+    /// Set the backing store to `width`x`height` pixels (at least 1x1) and
+    /// recompute the grid. Pixels already drawn are kept where they still fit;
+    /// the rest of the canvas is transparent until the next frame.
+    pub fn resize(&mut self, width: usize, height: usize) {
+        let (width, height) = (width.max(1), height.max(1));
+        if self.last_cell_size != 0 && (width, height) == (self.canvas_width, self.canvas_height) {
+            return;
+        }
+        if (width, height)
+            != (
+                self.element.width() as usize,
+                self.element.height() as usize,
+            )
+        {
+            // Changing the size clears the canvas: keep the pixels if there
+            // are any. Without OffscreenCanvas (Safari < 16.4) they are lost.
+            if self.last_cell_size == 0
+                || resize_keeping_pixels(&self.element, &self.context, width as u32, height as u32)
+                    .is_err()
+            {
+                self.element.set_width(width as u32);
+                self.element.set_height(height as u32);
+            }
+        }
+        self.canvas_width = width;
+        self.canvas_height = height;
+        self.base_screen_height = height;
+        self.calculate_size();
     }
 
     pub fn fill_rect(&mut self, x: usize, y: usize, color: Color) {
@@ -474,7 +531,10 @@ impl Canvas {
         }
     }
 
-    fn create_canvas() -> Option<web_sys::HtmlCanvasElement> {
+    /// Full-page background canvas used by `start_langton_ant`: injects the
+    /// stylesheet, creates `#langtonrs-canvas-parent` and the canvas in it,
+    /// sized to the window width and the body's scroll height.
+    pub fn create_canvas() -> Option<web_sys::HtmlCanvasElement> {
         let document = window().document()?;
         let body = document.body().unwrap_throw();
         let parent_el = get_canvas_parent()?;

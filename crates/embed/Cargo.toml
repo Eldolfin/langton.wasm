@@ -22,6 +22,7 @@ engine.workspace = true
 langton.workspace = true
 console_error_panic_hook = { workspace = true, optional = true }
 wasm-bindgen.workspace = true
+web-sys.workspace = true
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-Oz", "--converge", "--strip-debug", "--strip-producers"]

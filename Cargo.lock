@@ -453,6 +453,7 @@ dependencies = [
  "engine",
  "langton",
  "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

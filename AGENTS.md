@@ -16,7 +16,7 @@ Parametrized Langton's Ant simulator — Rust workspace (3 crates) compiled to W
 │   ├── langton/        # cdylib entry point: start_langton_ant(), Game, Ant, GameConfig
 │   ├── canvas/         # Canvas2D abstraction: queue-based batched rendering, dedup, color sort
 │   ├── debug_ui/       # Interactive param UI: sliders, URL persistence, mpsc channels (`ui` feature; no-op stub without it)
-│   └── embed/          # Slim cdylib for the CV site: Langton only, start_langton_ant(), no debug UI unless `--features debug`
+│   └── embed/          # Slim cdylib for the CV site: Langton only, start(canvas, options) -> handle (README) + legacy start_langton_ant(), no debug UI unless `--features debug`
 ├── tests/              # Python e2e: Playwright browser tests + benchmark scripts (NOT Rust)
 ├── .github/workflows/  # CI (fmt/test/clippy/e2e), benchmark (interleaved PR vs main), pages deploy
 ├── index.html          # Browser entry: imports WASM, calls start_langton_ant()
@@ -85,7 +85,7 @@ just build-web --dev        # Debug build
 just dev                    # Hot-reload dev server (entr + live-server)
 cargo test --verbose        # Run Rust unit tests
 cargo clippy --verbose -- -Dwarnings  # Lint (zero warnings enforced)
-just test-e2e               # Python Playwright e2e tests
+just test-e2e               # Python Playwright e2e tests (E2E_PORT / E2E_EMBED_PORT override 8765/8766)
 just benchmark main 10 5    # Interleaved perf benchmark (PR vs main)
 ```
 
@@ -98,4 +98,4 @@ just benchmark main 10 5    # Interleaved perf benchmark (PR vs main)
 - **Build image**: Custom Docker image cached by content hash of Dockerfile+mise.toml+pyproject.toml+uv.lock
 - **Codeberg CI**: Runs on `codeberg-medium` runners with custom container, NOT GitHub-hosted
 - **Release profile**: LTO + opt-level=3 + codegen-units=1 + wasm-opt -Oz (aggressive size optimization)
-- **Embed size config** (`crates/embed/size-profile.toml`, passed as `cargo --config` by `just build-embed*`, separate `target/embed` dir): release + opt-level="z", opt-level=3 for langton, canvas, engine (the hot path). Not a custom `[profile.*]` because the flake's wasm-pack 0.13 cannot build custom profiles. Keep `format!`, float formatting, `url`, `gloo`, `web_sys::window()` and `.unwrap()` on JS results out of the embed path (canvas, engine, common, langton): each pulls KBs into the WASM or the JS glue
+- **Embed size config** (`crates/embed/size-profile.toml`, passed as `cargo --config` by `just build-embed*`, separate `target/embed` dir): release + opt-level="z", opt-level=3 for langton, canvas, engine (the hot path). Not a custom `[profile.*]` because the flake's wasm-pack 0.13 cannot build custom profiles. Keep `format!`, float formatting (including `f64::clamp`, whose assert formats floats), `url`, `gloo`, `web_sys::window()` and `.unwrap()` on JS results out of the embed path (canvas, engine, common, langton): each pulls KBs into the WASM or the JS glue. The embed's JS API is hand-written `inline_js` over one opcode closure, not a `#[wasm_bindgen]` class (smaller glue)

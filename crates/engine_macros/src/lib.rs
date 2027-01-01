@@ -58,6 +58,7 @@ pub fn derive_simulation_config(input: TokenStream) -> TokenStream {
 
     let mut section_stmts: Vec<proc_macro2::TokenStream> = vec![];
     let mut field_inits: Vec<proc_macro2::TokenStream> = vec![];
+    let mut default_inits: Vec<proc_macro2::TokenStream> = vec![];
 
     for field in fields.iter() {
         let field_name = field.ident.as_ref().unwrap();
@@ -109,6 +110,7 @@ pub fn derive_simulation_config(input: TokenStream) -> TokenStream {
         }
 
         field_inits.push(quote! { #field_name });
+        default_inits.push(quote! { #field_name: debug_ui::Param::fixed(#default_val) });
     }
 
     let expanded = quote! {
@@ -117,6 +119,13 @@ pub fn derive_simulation_config(input: TokenStream) -> TokenStream {
                 #(#section_stmts)*
                 Self {
                     #(#field_inits),*
+                }
+            }
+
+            /// Every parameter fixed to its default: no debug UI, no URL.
+            pub fn with_defaults() -> Self {
+                Self {
+                    #(#default_inits),*
                 }
             }
         }
