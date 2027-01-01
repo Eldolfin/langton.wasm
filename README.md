@@ -20,6 +20,24 @@ I use this as part of my personal website which you can find at
 - [Small grid](https://eldolfin.codeberg.page/langton.wasm/?animation=langton&alpha_retention=254&ant_color_brightness=0.65&ant_color_saturation=1&cell_border_size=0&cell_size=5&final_speed=25&number_of_ants=4&speedup_frames=1200&start_x=0.5&start_y=0.5&common_cell_color=%23E3E3E3)
 - [1px grid benchmark](https://eldolfin.codeberg.page/langton.wasm/?alpha_retention=255&animation=langton&ant_color_brightness=0&ant_color_saturation=0.5&cell_border_size=0&cell_size=1&common_cell_color=%23FFFFFF&debug=&final_speed=5000000&number_of_ants=1&speedup_frames=0)
 
+## npm package
+
+`@codeberg/langton` (Codeberg registry, scope `@codeberg:registry=https://codeberg.org/api/packages/eldolfin/npm/`)
+is built by `just build-pkg` into `target/pkg` (bundler target, ESM, TypeScript
+declarations). See [CHANGELOG.md](./CHANGELOG.md).
+
+```ts
+import { start } from "@codeberg/langton";            // slim embed (handle API below), ~53 KB of WASM
+const handle = start(canvas, { ants: 3 });
+
+// Full build with the `?debug` panel and `start_langton_ant()`; load it on demand:
+const { start_langton_ant } = await import("@codeberg/langton/debug");
+```
+
+The WASM is imported as an ES module, so the bundler needs WASM ESM support
+(Vite: `vite-plugin-wasm`). The slim and debug builds are separate files: the
+default entry never pulls the debug build into your bundle.
+
 ## Embedding on a page
 
 `just build-embed` builds a slim Langton-only module into `crates/embed/pkg`
