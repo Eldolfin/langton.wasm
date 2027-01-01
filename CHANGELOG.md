@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- New entry `@codeberg/langton/relief`: the same ant grid as a 3D relief in
+  WebGL2, seen at a slight angle, where a cell rises a little each time an ant
+  visits it. `start()` takes the default entry's options (plus `tilt`,
+  `perspective`, `relief`, `colors.shade`, `colors.light`) and returns the same
+  handle, or `null` when the canvas has no hardware WebGL2 context to give:
+  start the default entry on it then. A separate WASM (about 44 KB), meant to
+  be loaded on demand. See "3D relief renderer" in the README.
+- The other entries are unchanged.
+
 ## 0.3.0
 
 - New entry `@codeberg/langton/worker`: `start()` with the same options and

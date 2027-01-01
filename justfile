@@ -104,6 +104,18 @@ build-pkg: build-embed build-embed-debug
         (cd "$web" && cp $(ls *.js | grep -v '^langton_embed.js$') "$out/$name/")
         rm -rf "$tmp"
     done
+    # `./relief`: the 3D relief renderer, a separate WASM that a host loads on demand.
+    tmp="$PWD/target/pkg-relief"
+    rm -rf "$tmp"
+    (cd crates/relief && CARGO_TARGET_DIR=../../target/embed wasm-pack build --target bundler --no-typescript \
+        --release --out-dir "$tmp" -- --config ../embed/size-profile.toml)
+    mkdir -p "$out/relief"
+    cp -r "$tmp/snippets" "$out/relief/snippets"
+    cp "$tmp/langton_relief_bg.js" "$tmp/langton_relief.js" "$tmp/langton_relief_bg.wasm" "$out/relief/"
+    $esbuild "$out/relief/langton_relief_bg.js" "$out/relief"/snippets/*/inline*.js --minify --format=esm \
+        --log-level=warning --allow-overwrite --outdir="$out/relief" --outbase="$out/relief"
+    cp crates/embed/npm/relief.d.ts "$out/relief/langton_relief.d.ts"
+    rm -rf "$tmp"
     version="$(sed -n 's/^version = "\(.*\)"/\1/p' crates/langton/Cargo.toml | head -1)"
     sed "s/@VERSION@/$version/" crates/embed/npm/package.json > "$out/package.json"
     cp README.md LICENSE CHANGELOG.md "$out/"

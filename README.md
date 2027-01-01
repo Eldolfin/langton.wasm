@@ -33,6 +33,10 @@ const handle = start(canvas, { ants: 3 });
 // Same `start()`, simulating and drawing in a worker ("Worker rendering" below):
 import { start as startInWorker } from "@codeberg/langton/worker";
 
+// The grid as a 3D relief in WebGL2 ("3D relief renderer" below); its own WASM, load it on demand:
+const relief = await import("@codeberg/langton/relief");
+const ants = relief.start(canvas, options) ?? start(canvas, options); // null: no hardware WebGL2
+
 // Full build with the `?debug` panel and `start_langton_ant()`; load it on demand:
 const { start_langton_ant } = await import("@codeberg/langton/debug");
 ```
@@ -201,7 +205,8 @@ same ant grid seen at a slight angle, where a cell rises a little each time an
 ant visits it. WebGL2 through `web-sys`, no 3D library, one instanced draw
 call. The slim embed does not contain it: a host loads it on demand, and falls
 back to the 2D embed when `start()` returns `null`. Demo: `crates/relief/index.html`
-(serve `crates/`, open `/relief/`). It is not in the npm package yet.
+(serve `crates/`, open `/relief/`). In the npm package it is the entry
+`@codeberg/langton/relief` (no `default()` to call there: the bundler loads the WASM).
 
 ```js
 const relief = await import("./relief/pkg/langton_relief.js");
