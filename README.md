@@ -19,3 +19,85 @@ I use this as part of my personal website which you can find at
 - [Chaos](https://eldolfin.codeberg.page/langton.wasm/?animation=langton&alpha_retention=255&final_speed=40&number_of_ants=300&speedup_frames=600&start_x=0.5&start_y=0.5) (epilepsy warning!)
 - [Small grid](https://eldolfin.codeberg.page/langton.wasm/?animation=langton&alpha_retention=254&ant_color_brightness=0.65&ant_color_saturation=1&cell_border_size=0&cell_size=5&final_speed=25&number_of_ants=4&speedup_frames=1200&start_x=0.5&start_y=0.5&common_cell_color=%23E3E3E3)
 - [1px grid benchmark](https://eldolfin.codeberg.page/langton.wasm/?alpha_retention=255&animation=langton&ant_color_brightness=0&ant_color_saturation=0.5&cell_border_size=0&cell_size=1&common_cell_color=%23FFFFFF&debug=&final_speed=5000000&number_of_ants=1&speedup_frames=0)
+
+## Embedding on a page
+
+`just build-embed` builds a slim Langton-only module into `crates/embed/pkg`
+(`langton_embed.js` + `langton_embed_bg.wasm`). It draws on a canvas you own:
+
+```js
+import init, { start } from "./pkg/langton_embed.js";
+
+await init();
+const canvas = document.querySelector("#background"); // sized with CSS
+const ants = start(canvas, { ants: 3, cellSize: 10, initialSteps: 2000 });
+
+canvas.addEventListener("pointerdown", (e) => ants.spawnAnt(e.offsetX, e.offsetY));
+document.querySelector("#pause").onclick = () => ants.pause();
+document.querySelector("#play").onclick = () => ants.resume();
+// When the canvas goes away (e.g. client-side navigation): ants.destroy();
+```
+
+### API
+
+```ts
+function start(canvas: HTMLCanvasElement, options?: {
+  ants?: number;           // initial ants, default 2
+  cellSize?: number;       // CSS px per cell, default 20 (1..255)
+  cellBorder?: number;     // border px, default 1 (0 when cellSize <= 2 * cellBorder)
+  alphaRetention?: number; // per-frame fade, 255 = no fade, default 251
+  startX?: number;         // initial ants' position, 0..1 of the width, default 0.8
+  startY?: number;         // 0..1 of the height, default 0.75
+  finalSpeed?: number;     // steps per frame after the ramp-up, default 0.2
+  speedupFrames?: number;  // ramp-up length in frames, default 1300
+  easeInPower?: number;    // ramp-up curve, default 2.5
+  initialSteps?: number;   // steps run synchronously before start() returns, default 0
+}): Handle;
+
+interface Handle {
+  pause(): void;
+  resume(): void;
+  destroy(): void;
+  spawnAnt(x: number, y: number): void; // CSS px from the canvas's top-left corner
+  antCount(): number;
+  setMaxAnts(n: number): void;
+}
+```
+
+Behaviour:
+
+- **Options**: missing, `null` or non-numeric fields take the default; numbers
+  are clamped to a sane range. The background colour is `#1E1E1E`.
+- **Host page**: `start()` does not read `location`, does not touch `history`,
+  and changes nothing in the DOM except the canvas's `width`/`height`
+  attributes (it sets no style, not even on the canvas). Position and size the
+  canvas with CSS, without padding or border.
+- **Size and devicePixelRatio**: the backing store follows the canvas's CSS
+  size, one backing pixel per CSS pixel whatever the `devicePixelRatio`
+  (cells are solid squares, a denser backing store would only cost memory).
+  A `ResizeObserver` follows size changes without a restart: the grid, the
+  ants and the pixels are kept where they still fit, new area gets the
+  background colour.
+- **Ants**: `ants` is the initial count. The maximum starts at
+  `max(ants, 1000)`. `spawnAnt(x, y)` adds an ant in the cell under that point
+  (it converts CSS to backing pixels itself); at the maximum it removes the
+  **oldest** ant first. Points outside the canvas are ignored.
+  `setMaxAnts(n)` removes the oldest ants beyond `n`; with `0` there are no
+  ants and `spawnAnt` does nothing.
+- **Pause**: `pause()` cancels the pending animation frame, the canvas keeps
+  its last frame; `resume()` continues where it stopped (the speed ramp-up
+  does not restart). Both are idempotent. A hidden tab needs nothing: the browser stops
+  animation frames, and an explicit `pause()` stays paused when the tab is
+  shown again.
+- **destroy()**: cancels the animation frame, disconnects the
+  `ResizeObserver` and frees the simulation and its callbacks. The canvas
+  element and its pixels are left as they are. Afterwards every method is a
+  safe no-op and `antCount()` returns 0.
+- **Several canvases**: every `start()` is independent. Two handles on the
+  same canvas both draw on it; `destroy()` the old one first.
+- A running animation keeps itself alive even if you drop the handle; a
+  paused one whose handle is dropped is never freed, so `destroy()` it.
+
+`start_langton_ant()` (full-page background, creates its own canvas) is still
+exported. `just build-embed-debug` builds the same module with the interactive
+`?debug` panel for `start_langton_ant()` into `crates/embed/pkg-debug`.

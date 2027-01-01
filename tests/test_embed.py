@@ -4,6 +4,7 @@
 (with the debug panel); crates/embed/index.html loads the latter on `?debug`.
 """
 
+import os
 import socket
 import subprocess
 import time
@@ -13,7 +14,7 @@ from playwright.sync_api import Page, expect
 
 from conftest import REPO_ROOT
 
-EMBED_PORT = 8766
+EMBED_PORT = int(os.environ.get("E2E_EMBED_PORT", "8766"))
 EMBED_URL = f"http://localhost:{EMBED_PORT}"
 
 # Counts requestAnimationFrame calls so liveness can be checked even while the
@@ -125,3 +126,259 @@ def test_embed_debug_artifact(page: Page, embed_server):
     first = counter.inner_text()
     page.wait_for_timeout(400)
     assert counter.inner_text() != first, "step counter is not advancing"
+
+
+# --- start() / Handle API ----------------------------------------------------
+
+# Host page for the API tests: one 400x300 CSS-px canvas inside a parent, the
+# module exposed as `window.L`. Installed before any page script runs:
+# - counts requestAnimationFrame *callbacks* that actually run;
+# - makes history.pushState/replaceState throw and records calls;
+# - records every DOM mutation outside the canvas's own attributes.
+API_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>api</title>
+<style>html,body{margin:0} #c{display:block;width:400px;height:300px}</style></head>
+<body><div id="parent"><canvas id="c"></canvas></div><canvas id="c2" style="width:200px;height:100px"></canvas>
+<script>
+window.__rafRuns = 0;
+const raf = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = (cb) => raf((t) => { window.__rafRuns++; cb(t); });
+window.__history = [];
+for (const m of ['pushState', 'replaceState']) {
+  history[m] = (...a) => { window.__history.push(m); throw new Error('history.' + m); };
+}
+window.__mutations = [];
+new MutationObserver((records) => {
+  for (const r of records) {
+    const canvasAttr = r.type === 'attributes' && r.target.tagName === 'CANVAS'
+      && (r.attributeName === 'width' || r.attributeName === 'height');
+    if (!canvasAttr) window.__mutations.push(r.type + ':' + (r.target.id || r.target.tagName) + ':' + (r.attributeName || ''));
+  }
+}).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+</script>
+<script type="module">
+import init, * as L from "./pkg/langton_embed.js";
+await init();
+window.L = L;
+</script></body></html>"""
+
+# Pixel hash of a canvas, read through a copy (no readback warning on it).
+HASH = """(id) => {
+    const c = document.getElementById(id);
+    window.__copy ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const ctx = window.__copy;
+    ctx.canvas.width = c.width; ctx.canvas.height = c.height;
+    ctx.drawImage(c, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let h = 0;
+    for (let i = 0; i < d.length; i++) h = (h * 31 + d[i]) | 0;
+    return h;
+}"""
+
+# RGBA of one backing-store pixel.
+PIXEL = """([id, x, y]) => {
+    const c = document.getElementById(id);
+    window.__copy ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const ctx = window.__copy;
+    ctx.canvas.width = c.width; ctx.canvas.height = c.height;
+    ctx.drawImage(c, 0, 0);
+    return Array.from(ctx.getImageData(x, y, 1, 1).data);
+}"""
+
+# Fast, no fade, no ramp-up: every step is visible and nothing changes
+# on screen without a step.
+FAST = "{ speedupFrames: 0, finalSpeed: 20, alphaRetention: 255 }"
+
+
+def load_api(page: Page, base: str) -> None:
+    page.route(f"{base}/api-test.html", lambda route: route.fulfill(body=API_PAGE, content_type="text/html"))
+    page.goto(f"{base}/api-test.html")
+    page.wait_for_function("() => window.L !== undefined", timeout=10_000)
+
+
+def hash_(page: Page, canvas_id: str = "c") -> int:
+    return page.evaluate(HASH, canvas_id)
+
+
+def test_api_lifecycle(page: Page, embed_server):
+    """start, spawn 3 ants, pause (no pixel change over 500ms), resume, destroy
+    (canvas untouched afterwards, no further rAF callbacks), no-op after destroy."""
+    load_api(page, embed_server)
+    page.evaluate("window.__mutations = []")  # only what start() and the handle do
+    page.evaluate(f"window.h = L.start(document.getElementById('c'), {FAST})")
+    assert page.evaluate("[c.width, c.height]") == [400, 300]
+    assert page.evaluate("h.antCount()") == 2
+    page.evaluate("h.spawnAnt(50, 50); h.spawnAnt(200, 150); h.spawnAnt(390, 290)")
+    assert page.evaluate("h.antCount()") == 5
+
+    page.wait_for_timeout(200)
+    running = hash_(page)
+    page.wait_for_timeout(200)
+    assert hash_(page) != running, "not drawing while running"
+
+    page.evaluate("h.pause()")
+    page.evaluate("h.pause()")  # idempotent
+    paused = hash_(page)
+    runs = page.evaluate("__rafRuns")
+    page.wait_for_timeout(500)
+    assert hash_(page) == paused, "pixels changed while paused"
+    assert page.evaluate("__rafRuns") == runs, "frames ran while paused"
+
+    page.evaluate("h.resume(); h.resume()")  # idempotent: one loop, not two
+    page.wait_for_timeout(300)
+    assert hash_(page) != paused, "not drawing after resume"
+    before = page.evaluate("__rafRuns")
+    page.wait_for_timeout(500)
+    # One loop: about 30 frames in 500ms at 60Hz; two loops would double it.
+    assert page.evaluate("__rafRuns") - before < 50
+
+    page.evaluate("h.destroy()")
+    destroyed = hash_(page)
+    runs = page.evaluate("__rafRuns")
+    page.wait_for_timeout(500)
+    assert page.evaluate("__rafRuns") == runs, "rAF callbacks after destroy"
+    assert hash_(page) == destroyed, "canvas pixels changed after destroy"
+    assert page.evaluate("document.getElementById('c')?.isConnected") is True
+    assert page.evaluate("[c.width, c.height]") == [400, 300]
+    # Every method is a safe no-op afterwards.
+    page.evaluate("h.pause(); h.resume(); h.spawnAnt(10, 10); h.setMaxAnts(3); h.destroy()")
+    assert page.evaluate("h.antCount()") == 0
+    page.wait_for_timeout(200)
+    assert page.evaluate("__rafRuns") == runs
+    assert hash_(page) == destroyed
+
+    # The embed never touched history nor any element but its canvas size.
+    assert page.evaluate("__history") == []
+    assert page.evaluate("__mutations") == []
+    assert page.evaluate("document.getElementById('c').getAttribute('style')") is None
+
+
+def test_api_no_location_or_history_in_glue():
+    """The shipped slim glue never references location or history."""
+    glue = (REPO_ROOT / "crates" / "embed" / "pkg" / "langton_embed.js").read_text()
+    for word in ("location", "history", "pushState", "replaceState"):
+        assert word not in glue, word
+
+
+def test_api_max_ants(page: Page, embed_server):
+    """`ants` is the initial count; spawning at the max evicts the oldest;
+    setMaxAnts evicts down to the new max; spawns outside the canvas are ignored."""
+    load_api(page, embed_server)
+    page.evaluate(f"window.h = L.start(document.getElementById('c'), {{ ...{FAST}, ants: 3 }})")
+    assert page.evaluate("h.antCount()") == 3
+    page.evaluate("h.spawnAnt(-1, 10); h.spawnAnt(10, 400); h.spawnAnt(401, 10); h.spawnAnt(NaN, 1)")
+    assert page.evaluate("h.antCount()") == 3
+    page.evaluate("h.setMaxAnts(4)")
+    page.evaluate("h.spawnAnt(10, 10); h.spawnAnt(20, 20); h.spawnAnt(30, 30)")
+    assert page.evaluate("h.antCount()") == 4
+    page.evaluate("h.setMaxAnts(1)")
+    assert page.evaluate("h.antCount()") == 1
+    page.evaluate("h.setMaxAnts(0); h.spawnAnt(10, 10)")
+    assert page.evaluate("h.antCount()") == 0
+    page.evaluate("h.destroy()")
+
+
+def test_api_spawn_coordinates(browser, embed_server):
+    """spawnAnt takes CSS pixels: with devicePixelRatio 2 and a canvas whose
+    backing size was set by the host, the ant still lands under the point."""
+    ctx = browser.new_context(device_scale_factor=2)
+    page = ctx.new_page()
+    errors = []
+    page.on("console", lambda m: errors.append(m.text))
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        load_api(page, embed_server)
+        assert page.evaluate("devicePixelRatio") == 2
+        page.evaluate(
+            "c.width = 800; c.height = 600;"
+            "window.h = L.start(c, { ants: 0, cellSize: 10, cellBorder: 0, speedupFrames: 0,"
+            " finalSpeed: 1, alphaRetention: 255 })"
+        )
+        # Backing store follows the CSS size (1 backing px per CSS px).
+        assert page.evaluate("[c.width, c.height]") == [400, 300]
+        bg = page.evaluate(PIXEL, ["c", 215, 115])
+        page.evaluate("h.spawnAnt(215, 115)")  # cell (21, 11)
+        page.wait_for_function(
+            f"() => {{ const p = ({PIXEL})(['c', 215, 115]); return p.join() !== '{','.join(map(str, bg))}'; }}",
+            timeout=5_000,
+        )
+        # No other cell than the ant's first one may have changed yet... at
+        # least the one it started on is painted, and the far corner is not.
+        assert page.evaluate(PIXEL, ["c", 5, 5]) == bg
+        page.evaluate("h.destroy()")
+    finally:
+        ctx.close()
+    assert not errors, errors
+
+
+def test_api_initial_steps(page: Page, embed_server):
+    """initialSteps are run and drawn before start() returns."""
+    load_api(page, embed_server)
+    page.evaluate(
+        "window.h = L.start(c, { ants: 1, cellSize: 4, cellBorder: 0, initialSteps: 20000,"
+        " startX: 0.5, startY: 0.5, finalSpeed: 0, alphaRetention: 255 }); h.pause()"
+    )
+    colored = page.evaluate(
+        """() => {
+            const c = document.getElementById('c');
+            window.__copy ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+            const ctx = window.__copy;
+            ctx.canvas.width = c.width; ctx.canvas.height = c.height;
+            ctx.drawImage(c, 0, 0);
+            const d = ctx.getImageData(0, 0, c.width, c.height).data;
+            let n = 0;
+            for (let i = 0; i < d.length; i += 4) if (!(d[i] === d[i + 1] && d[i + 1] === d[i + 2])) n++;
+            return n / 16;
+        }"""
+    )
+    # Langton's highway starts after ~10k steps: hundreds of coloured cells.
+    assert colored > 300, colored
+    page.evaluate("h.destroy()")
+
+
+def test_api_two_canvases(page: Page, embed_server):
+    """Two start() calls on two canvases are independent."""
+    load_api(page, embed_server)
+    page.evaluate(
+        f"window.h1 = L.start(c, {FAST}); window.h2 = L.start(document.getElementById('c2'), {FAST});"
+        "h2.spawnAnt(100, 50)"
+    )
+    assert page.evaluate("[h1.antCount(), h2.antCount()]") == [2, 3]
+    page.evaluate("h1.destroy()")
+    one = hash_(page, "c")
+    two = hash_(page, "c2")
+    page.wait_for_timeout(400)
+    assert hash_(page, "c") == one
+    assert hash_(page, "c2") != two, "second animation stopped with the first"
+    assert page.evaluate("h2.antCount()") == 3
+    page.evaluate("h2.destroy()")
+
+
+def test_api_resize_keeps_state(page: Page, embed_server):
+    """A CSS resize follows without restarting: pixels and ants are kept."""
+    load_api(page, embed_server)
+    page.evaluate(
+        "window.h = L.start(c, { ants: 1, cellSize: 10, cellBorder: 0, startX: 0.1, startY: 0.1,"
+        " initialSteps: 500, finalSpeed: 0, alphaRetention: 255 }); h.spawnAnt(300, 200)"
+    )
+    page.wait_for_timeout(100)
+    before = page.evaluate(
+        "(() => { const x = document.createElement('canvas'); x.width = 400; x.height = 300;"
+        " x.getContext('2d').drawImage(c, 0, 0); return x.toDataURL(); })()"
+    )
+    page.evaluate("c.style.width = '600px'; c.style.height = '450px'")
+    page.wait_for_function("() => c.width === 600 && c.height === 450", timeout=5_000)
+    page.wait_for_timeout(100)
+    after = page.evaluate(
+        "(() => { const x = document.createElement('canvas'); x.width = 400; x.height = 300;"
+        " x.getContext('2d').drawImage(c, 0, 0); return x.toDataURL(); })()"
+    )
+    assert after == before, "pixels of the old area changed on resize"
+    assert page.evaluate("h.antCount()") == 2
+    # New area gets the background, not transparent pixels.
+    assert page.evaluate(PIXEL, ["c", 590, 440]) == [30, 30, 30, 255]
+    # Shrink below the ant at (30, 20): still running, nothing thrown.
+    page.evaluate("c.style.width = '100px'; c.style.height = '100px'; h.setMaxAnts(5)")
+    page.wait_for_function("() => c.width === 100", timeout=5_000)
+    page.evaluate("h.resume()")
+    page.wait_for_timeout(200)
+    page.evaluate("h.destroy()")

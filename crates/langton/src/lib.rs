@@ -140,6 +140,12 @@ pub struct Game {
     config: Rc<RefCell<GameConfig>>,
     width: usize,
     height: usize,
+    /// `num_ants` value the ant list was last balanced to: the list is only
+    /// rebalanced when the parameter changes, so `spawn_ant` ants survive.
+    balanced_num_ants: Option<usize>,
+    max_ants: usize,
+    /// Ants created so far (hue of spawned ants)
+    created_ants: usize,
 }
 
 struct Ant {
@@ -158,6 +164,9 @@ impl Game {
             config,
             width,
             height,
+            balanced_num_ants: None,
+            max_ants: usize::MAX,
+            created_ants: 0,
         }
     }
 
@@ -170,11 +179,21 @@ impl Game {
             config: Rc::new(RefCell::new(config)),
             width,
             height,
+            balanced_num_ants: None,
+            max_ants: usize::MAX,
+            created_ants: 0,
         }
     }
 
-    fn balance_ants(&mut self, canvas: &Canvas) {
-        let num_ants = self.config.borrow().num_ants.get();
+    /// Match the ant count to the `num_ants` parameter (capped by
+    /// `max_ants`) when that parameter changed since the last call.
+    pub fn balance_ants(&mut self, canvas: &Canvas) {
+        let param = self.config.borrow().num_ants.get();
+        if self.balanced_num_ants == Some(param) {
+            return;
+        }
+        self.balanced_num_ants = Some(param);
+        let num_ants = param.min(self.max_ants);
         match num_ants.cmp(&self.ants.len()) {
             std::cmp::Ordering::Less => self.ants.truncate(num_ants),
             std::cmp::Ordering::Greater => {
@@ -211,6 +230,48 @@ impl Game {
             color,
         };
         self.ants.push(ant);
+        self.created_ants += 1;
+    }
+
+    /// Add an ant heading north at cell (`x`, `y`). At `max_ants`, the oldest
+    /// ant is removed first. Returns false (no ant) when the cell is outside
+    /// the grid or `max_ants` is 0.
+    pub fn spawn_ant(&mut self, x: usize, y: usize) -> bool {
+        if x >= self.width || y >= self.height || self.max_ants == 0 {
+            return false;
+        }
+        if self.ants.len() >= self.max_ants {
+            self.ants.remove(0);
+        }
+        let config = self.config.borrow();
+        // Golden-angle hue steps: consecutive spawns get well separated colours.
+        let hue = (self.created_ants as f32 * 137.508 + config.seed.get() as f32 * 137.508) % 360.0;
+        let color = hue_to_rgb(
+            hue,
+            config.ant_color_saturation.get(),
+            config.ant_color_brightness.get(),
+        );
+        drop(config);
+        self.ants.push(Ant {
+            x,
+            y,
+            direction: Direction::default(),
+            id: self.created_ants,
+            color,
+        });
+        self.created_ants += 1;
+        true
+    }
+
+    pub fn ant_count(&self) -> usize {
+        self.ants.len()
+    }
+
+    /// Cap the number of ants; the oldest ones are removed if there are more.
+    pub fn set_max_ants(&mut self, max_ants: usize) {
+        self.max_ants = max_ants;
+        let excess = self.ants.len().saturating_sub(max_ants);
+        self.ants.drain(..excess);
     }
 }
 
@@ -247,9 +308,19 @@ impl Simulation for Game {
     }
 
     fn on_canvas_resize(&mut self, new_width: usize, new_height: usize) {
+        if (new_width, new_height) == (self.width, self.height) {
+            return;
+        }
+        // Keep the cells that still exist (board is column-major: x * height + y).
+        let mut board = vec![None; new_width * new_height];
+        let kept_height = self.height.min(new_height);
+        for x in 0..self.width.min(new_width) {
+            board[x * new_height..][..kept_height]
+                .copy_from_slice(&self.board[x * self.height..][..kept_height]);
+        }
+        self.board = board;
         self.width = new_width;
         self.height = new_height;
-        self.board = vec![None; new_width * new_height];
         for ant in &mut self.ants {
             ant.x = ant.x.min(new_width.saturating_sub(1));
             ant.y = ant.y.min(new_height.saturating_sub(1));
@@ -337,4 +408,64 @@ fn hue_to_rgb(hue: f32, saturation: f32, lightness: f32) -> Color {
     let b = ((b_temp + m) * 255.0).round() as u8;
 
     Color::Rgb { r, g, b }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(width: usize, height: usize) -> Game {
+        Game::new(
+            Rc::new(RefCell::new(GameConfig::with_defaults())),
+            width,
+            height,
+        )
+    }
+
+    #[test]
+    fn spawn_ant_evicts_oldest_at_max() {
+        let mut g = game(10, 10);
+        g.set_max_ants(2);
+        assert!(g.spawn_ant(1, 1));
+        assert!(g.spawn_ant(2, 2));
+        assert!(g.spawn_ant(3, 3));
+        assert_eq!(g.ant_count(), 2);
+        assert_eq!((g.ants[0].x, g.ants[1].x), (2, 3));
+    }
+
+    #[test]
+    fn spawn_ant_outside_grid_or_at_zero_max_is_ignored() {
+        let mut g = game(10, 5);
+        assert!(!g.spawn_ant(10, 0));
+        assert!(!g.spawn_ant(0, 5));
+        g.set_max_ants(0);
+        assert!(!g.spawn_ant(1, 1));
+        assert_eq!(g.ant_count(), 0);
+    }
+
+    #[test]
+    fn set_max_ants_removes_oldest() {
+        let mut g = game(10, 10);
+        for x in 0..5 {
+            g.spawn_ant(x, 0);
+        }
+        g.set_max_ants(2);
+        assert_eq!(g.ants.iter().map(|a| a.x).collect::<Vec<_>>(), [3, 4]);
+    }
+
+    #[test]
+    fn resize_keeps_cells_that_still_exist() {
+        // Column-major board: cell (x, y) is at x * height + y.
+        let cell = |g: &Game, x: usize, y: usize| g.board[x * g.height + y];
+        let mut g = game(4, 3);
+        g.board[3 * 3 + 2] = Some(7); // (3, 2): outside the 2x5 grid
+        g.board[3 + 1] = Some(5); // (1, 1)
+        g.on_canvas_resize(2, 5);
+        assert_eq!(g.board.len(), 10);
+        assert_eq!(cell(&g, 1, 1), Some(5));
+        assert_eq!(g.board.iter().flatten().count(), 1);
+        g.on_canvas_resize(6, 6);
+        assert_eq!(cell(&g, 1, 1), Some(5));
+        assert_eq!(g.board.iter().flatten().count(), 1);
+    }
 }

@@ -1,5 +1,6 @@
 """Pytest configuration and fixtures for end-to-end tests."""
 
+import os
 import socket
 import subprocess
 import time
@@ -10,7 +11,10 @@ from playwright.sync_api import Page, sync_playwright
 
 REPO_ROOT = Path(__file__).parent.parent
 SERVE_DIR = str(REPO_ROOT / "crates" / "app")
-BASE_URL = "http://localhost:8765"
+# Ports are reused if already bound (see http_server): set E2E_PORT to run two
+# checkouts' suites side by side without one testing the other's build.
+PORT = int(os.environ.get("E2E_PORT", "8765"))
+BASE_URL = f"http://localhost:{PORT}"
 
 
 def _port_open(port: int) -> bool:
@@ -29,18 +33,18 @@ def http_server():
     # Brief retry loop so a sibling xdist worker that just won the race has time
     # to actually bind the port before we give up and try ourselves.
     for _ in range(10):
-        if _port_open(8765):
+        if _port_open(PORT):
             yield BASE_URL
             return
         time.sleep(0.05)
 
     proc = subprocess.Popen(
-        ["python3", "-m", "http.server", "8765", "--directory", SERVE_DIR],
+        ["python3", "-m", "http.server", str(PORT), "--directory", SERVE_DIR],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
     for _ in range(20):
-        if _port_open(8765):
+        if _port_open(PORT):
             break
         time.sleep(0.1)
     else:
