@@ -344,12 +344,8 @@ pub fn start(canvas: HtmlCanvasElement, options: JsValue) -> JsValue {
             }
             OP_COLS => return instance.view.cols as f64,
             OP_ROWS => return instance.view.rows as f64,
-            OP_REDRAW => {
-                // Paused: no frame will draw what changed.
-                if instance.raf.is_none() {
-                    instance.draw();
-                }
-            }
+            // Paused: no frame will draw what changed.
+            OP_REDRAW if instance.raf.is_none() => instance.draw(),
             _ => {}
         }
         0.0
