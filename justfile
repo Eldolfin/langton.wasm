@@ -139,7 +139,12 @@ ci:
     cargo clippy --verbose -- -Dwarnings
     # slim embed alone: debug_ui without its `ui` feature
     cargo clippy --verbose -p langton-embed -- -Dwarnings
-    cargo test --verbose
+    # Unit tests run on the host: .cargo/config.toml defaults to wasm32, whose
+    # test binaries cannot be executed. `app` and `debug_ui` are left out of the
+    # first run so debug_ui builds without `ui` (headless DebugUI needs no DOM);
+    # debug_ui's own tests run separately with its default features.
+    cargo test --verbose --target "$(rustc -vV | sed -n 's/^host: //p')" --workspace --exclude app --exclude debug_ui
+    cargo test --verbose --target "$(rustc -vV | sed -n 's/^host: //p')" -p debug_ui
 
 fix:
     cargo fmt
