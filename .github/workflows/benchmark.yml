@@ -34,10 +34,14 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/
-          key: ${{ runner.os }}-cargo-benchmark-${{ hashFiles('**/Cargo.lock') }}
+            /tmp/main-target/
+          key: ${{ runner.os }}-cargo-benchmark-${{ hashFiles('**/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-benchmark-${{ hashFiles('**/Cargo.lock') }}-
+            ${{ runner.os }}-cargo-benchmark-
 
       - name: Run benchmark
-        run: just benchmark ${{ github.event.pull_request.base.ref }} 10 5
+        run: just benchmark ${{ github.event.pull_request.base.ref }} 1.5 5
 
       - name: Post benchmark comparison comment
         if: github.event_name == 'pull_request'

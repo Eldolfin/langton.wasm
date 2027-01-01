@@ -101,7 +101,7 @@ def measure_scenario(
     page.wait_for_selector(".DebugUI-step-counter", timeout=15_000)
 
     # Let simulation stabilize briefly
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(300)
 
     # Read initial step count
     el = page.query_selector(".DebugUI-step-counter")
@@ -155,11 +155,11 @@ def main() -> None:
     parser.add_argument(
         "--duration",
         type=float,
-        default=10,
-        help="Duration per scenario in seconds (default: 10)",
+        default=1.5,
+        help="Duration per scenario in seconds (default: 1.5)",
     )
     parser.add_argument(
-        "--iterations", type=int, default=10, help="Number of iterations (default: 10)"
+        "--iterations", type=int, default=5, help="Number of iterations (default: 5)"
     )
     parser.add_argument(
         "--main-output", type=str, required=True, help="Output JSON for main"

@@ -48,34 +48,34 @@ build-pkg *args:
 publish-pkg: build-pkg
     cd crates/app/pkg && npm publish --userconfig=../.npmrc
 
-# Run interleaved benchmark comparing current branch vs main
-benchmark main_ref="main" duration="5" iterations="2":
+# Run interleaved benchmark comparing current branch vs main.
+# Builds PR and main in parallel (separate worktree + target dir), then measures.
+# Defaults: 1.5s per sample, 5 iterations (~2min of measurement for 6 scenarios).
+benchmark main_ref="main" duration="1.5" iterations="5":
     #!/usr/bin/env bash
     set -euo pipefail
-    rm -rf /tmp/pr-build /tmp/main-build
-    # Build current branch (PR)
-    just build-web
-    mkdir -p /tmp/pr-build
+    rm -rf /tmp/pr-build /tmp/main-build /tmp/main-src
+    git worktree prune
+    git worktree add --detach -f /tmp/main-src "origin/{{ main_ref }}" -q
+    # Build PR and main concurrently (no measurement happens during builds)
+    just build-web &
+    pr_pid=$!
+    (cd /tmp/main-src && CARGO_TARGET_DIR="$PWD/../main-target" just build-web) &
+    main_pid=$!
+    wait $pr_pid
+    wait $main_pid
+    mkdir -p /tmp/pr-build /tmp/main-build
     cp crates/app/index.html /tmp/pr-build/index.html
     cp -r crates/app/pkg /tmp/pr-build/pkg
-    # Build main (handles both old crates/langton and new crates/app layouts)
-    current=$(git rev-parse HEAD)
-    git stash --include-untracked -q || true
-    git checkout "origin/{{ main_ref }}" -q
-    # Remove untracked crate dirs left from PR build (workspace glob would choke on them)
-    git clean -fdx crates/
-    just build-web
-    mkdir -p /tmp/main-build
-    for crate_dir in crates/app crates/langton; do
+    # Handles both old crates/langton and new crates/app layouts
+    for crate_dir in /tmp/main-src/crates/app /tmp/main-src/crates/langton; do
         if [ -d "$crate_dir/pkg" ]; then
             cp "$crate_dir/index.html" /tmp/main-build/index.html
             cp -r "$crate_dir/pkg" /tmp/main-build/pkg
             break
         fi
     done
-    git checkout "$current" -q
-    git stash pop -q 2>/dev/null || true
-    # Run interleaved benchmark
+    git worktree remove --force /tmp/main-src
     uv run --project tests/ python tests/benchmark_interleaved.py \
         --main-build /tmp/main-build \
         --pr-build /tmp/pr-build \
