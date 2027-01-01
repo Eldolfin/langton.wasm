@@ -855,8 +855,6 @@ impl DebugUI {
                 use web_sys::HtmlSelectElement;
                 let select_clone = select.clone().dyn_into::<HtmlSelectElement>().unwrap();
                 EventListener::new(&select, "change", move |_event| {
-                    use common::console_log;
-
                     let value = select_clone.value();
                     let mut new_url = common::url();
                     // Keep only animation and debug params
@@ -868,7 +866,6 @@ impl DebugUI {
                     new_url.query_pairs_mut().clear();
                     new_url.query_pairs_mut().extend_pairs(&kept);
                     let url = format!("{}&{}", new_url.as_str(), value);
-                    console_log!("{url:?}");
                     window().location().assign(&url).unwrap();
                 })
                 .forget();
