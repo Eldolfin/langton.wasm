@@ -146,6 +146,14 @@ pub struct Game {
     max_ants: usize,
     /// Ants created so far (hue of spawned ants)
     created_ants: usize,
+    /// Hue of every ant id (`board` cells keep the id of the ant that set them),
+    /// to recolour the cells when the palette changes.
+    hues: Vec<f32>,
+    /// Runtime palette (`set_colors`); `None` = what `config` says.
+    background: Option<Color>,
+    cell_off: Option<Color>,
+    /// (saturation, lightness) of the ants
+    ant_style: Option<(f32, f32)>,
 }
 
 struct Ant {
@@ -167,6 +175,10 @@ impl Game {
             balanced_num_ants: None,
             max_ants: usize::MAX,
             created_ants: 0,
+            hues: vec![],
+            background: None,
+            cell_off: None,
+            ant_style: None,
         }
     }
 
@@ -182,6 +194,10 @@ impl Game {
             balanced_num_ants: None,
             max_ants: usize::MAX,
             created_ants: 0,
+            hues: vec![],
+            background: None,
+            cell_off: None,
+            ant_style: None,
         }
     }
 
@@ -215,11 +231,8 @@ impl Game {
         } else {
             0.0
         };
-        let color = hue_to_rgb(
-            hue,
-            config.ant_color_saturation.get(),
-            config.ant_color_brightness.get(),
-        );
+        let color = self.ant_color(hue, &config);
+        remember_hue(&mut self.hues, id, hue);
         let width = canvas.width();
         let screen_height = canvas.screen_height();
         let ant = Ant {
@@ -246,12 +259,9 @@ impl Game {
         let config = self.config.borrow();
         // Golden-angle hue steps: consecutive spawns get well separated colours.
         let hue = (self.created_ants as f32 * 137.508 + config.seed.get() as f32 * 137.508) % 360.0;
-        let color = hue_to_rgb(
-            hue,
-            config.ant_color_saturation.get(),
-            config.ant_color_brightness.get(),
-        );
+        let color = self.ant_color(hue, &config);
         drop(config);
+        remember_hue(&mut self.hues, self.created_ants, hue);
         self.ants.push(Ant {
             x,
             y,
@@ -261,6 +271,58 @@ impl Game {
         });
         self.created_ants += 1;
         true
+    }
+
+    fn ant_color(&self, hue: f32, config: &GameConfig) -> Color {
+        let (saturation, lightness) = self.ant_style.unwrap_or_else(|| {
+            (
+                config.ant_color_saturation.get(),
+                config.ant_color_brightness.get(),
+            )
+        });
+        hue_to_rgb(hue, saturation, lightness)
+    }
+
+    /// Change the palette; `None` keeps the current value. The ants get their
+    /// new colour; nothing else of the simulation changes. Call
+    /// [`Game::repaint`] afterwards to redraw the cells.
+    pub fn set_colors(
+        &mut self,
+        background: Option<Color>,
+        cell_off: Option<Color>,
+        ant_style: (Option<f32>, Option<f32>),
+    ) {
+        self.background = background.or(self.background);
+        self.cell_off = cell_off.or(self.cell_off);
+        if ant_style != (None, None) {
+            let config = self.config.borrow();
+            let (s, l) = self.ant_style.unwrap_or_else(|| {
+                (
+                    config.ant_color_saturation.get(),
+                    config.ant_color_brightness.get(),
+                )
+            });
+            self.ant_style = Some((ant_style.0.unwrap_or(s), ant_style.1.unwrap_or(l)));
+        }
+        let config = self.config.borrow();
+        for i in 0..self.ants.len() {
+            let hue = self.hues.get(self.ants[i].id).copied().unwrap_or(0.0);
+            self.ants[i].color = self.ant_color(hue, &config);
+        }
+    }
+
+    /// Clear `canvas` to the background and redraw every cell an ant has set,
+    /// in the current palette (the fade of the old pixels is not kept).
+    pub fn repaint(&self, canvas: &mut Canvas) {
+        canvas.clear(self.bg_color());
+        let config = self.config.borrow();
+        for (i, cell) in self.board.iter().enumerate() {
+            if let Some(id) = cell {
+                let hue = self.hues.get(*id).copied().unwrap_or(0.0);
+                let color = self.ant_color(hue, &config);
+                canvas.fill_rect(i / self.height, i % self.height, color);
+            }
+        }
     }
 
     pub fn ant_count(&self) -> usize {
@@ -294,12 +356,7 @@ impl Simulation for Game {
                 Some(_) => {
                     ant.direction = ant.direction.left();
                     self.board[ant.x * canvas_size.0 + ant.y] = None;
-                    let bg = config.common_cell_color.get();
-                    Color::Rgb {
-                        r: bg.r,
-                        g: bg.g,
-                        b: bg.b,
-                    }
+                    self.cell_off.unwrap_or_else(|| config_color(&config))
                 }
             };
             canvas.fill_rect(ant.x, ant.y, new_cell_color);
@@ -333,13 +390,25 @@ impl Simulation for Game {
     }
 
     fn bg_color(&self) -> Color {
-        let c = self.config.borrow();
-        let bg = c.common_cell_color.get();
-        Color::Rgb {
-            r: bg.r,
-            g: bg.g,
-            b: bg.b,
-        }
+        self.background
+            .unwrap_or_else(|| config_color(&self.config.borrow()))
+    }
+}
+
+fn remember_hue(hues: &mut Vec<f32>, id: usize, hue: f32) {
+    if hues.len() <= id {
+        hues.resize(id + 1, 0.0);
+    }
+    hues[id] = hue;
+}
+
+/// `common_cell_color` as a canvas colour
+fn config_color(config: &GameConfig) -> Color {
+    let c = config.common_cell_color.get();
+    Color::Rgb {
+        r: c.r,
+        g: c.g,
+        b: c.b,
     }
 }
 
@@ -467,5 +536,36 @@ mod tests {
         g.on_canvas_resize(6, 6);
         assert_eq!(cell(&g, 1, 1), Some(5));
         assert_eq!(g.board.iter().flatten().count(), 1);
+    }
+
+    #[test]
+    fn set_colors_recolours_ants_and_keeps_the_simulation() {
+        let mut g = game(10, 10);
+        g.spawn_ant(1, 1);
+        g.spawn_ant(2, 2);
+        let before = (
+            g.ants.iter().map(|a| (a.x, a.y)).collect::<Vec<_>>(),
+            g.board.clone(),
+        );
+        let old = g.ants[0].color;
+        let bg = Color::Rgba {
+            r: 1,
+            g: 2,
+            b: 3,
+            a: 0,
+        };
+        g.set_colors(Some(bg), None, (None, Some(0.2)));
+        assert_eq!(g.bg_color(), bg);
+        assert_ne!(g.ants[0].color, old);
+        assert_eq!(g.ants[0].color, hue_to_rgb(g.hues[g.ants[0].id], 0.3, 0.2));
+        // `None` keeps the previous values.
+        g.set_colors(None, None, (Some(0.9), None));
+        assert_eq!(g.bg_color(), bg);
+        assert_eq!(g.ants[1].color, hue_to_rgb(g.hues[g.ants[1].id], 0.9, 0.2));
+        let after = (
+            g.ants.iter().map(|a| (a.x, a.y)).collect::<Vec<_>>(),
+            g.board.clone(),
+        );
+        assert_eq!(before, after);
     }
 }

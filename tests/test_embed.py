@@ -382,3 +382,114 @@ def test_api_resize_keeps_state(page: Page, embed_server):
     page.evaluate("h.resume()")
     page.wait_for_timeout(200)
     page.evaluate("h.destroy()")
+
+
+# --- setColors / options.colors ------------------------------------------------
+
+DARK = (
+    "{ background: '#131210', cellOff: '#131210', border: 'rgba(255, 255, 255, 0.12)',"
+    " antSaturation: 1, antLightness: 0.6 }"
+)
+
+# Coloured (non-grey) pixels of a canvas: the cells painted by ants.
+COLOURED = """(id) => {
+    const c = document.getElementById(id);
+    window.__copy ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const ctx = window.__copy;
+    ctx.canvas.width = c.width; ctx.canvas.height = c.height;
+    ctx.drawImage(c, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    const out = [];
+    for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] && !(d[i] === d[i + 1] && d[i + 1] === d[i + 2])) out.push(i / 4);
+    }
+    return out;
+}"""
+
+
+def test_colors_switch_mid_run(page: Page, embed_server):
+    """A palette switch repaints at once, keeps the simulation running and the
+    pixels follow the new palette (a light palette and a dark one, back and forth)."""
+    load_api(page, embed_server)
+    page.evaluate(f"window.h = L.start(c, {{ ...{FAST}, cellSize: 10, cellBorder: 0 }})")
+    page.wait_for_timeout(300)
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [30, 30, 30, 255]
+    before = hash_(page)
+
+    page.evaluate(f"h.setColors({DARK})")
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [19, 18, 16, 255]
+    switched = hash_(page)
+    assert switched != before
+    # The simulation goes on: the canvas keeps changing and keeps the new palette.
+    seen = {switched}
+    for _ in range(4):
+        page.wait_for_timeout(150)
+        seen.add(hash_(page))
+    assert len(seen) >= 4, "simulation stopped after setColors"
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [19, 18, 16, 255]
+    assert page.evaluate("h.antCount()") == 2
+
+    page.evaluate("h.setColors({ background: '#f6f5f1', cellOff: '#f6f5f1' })")
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [246, 245, 241, 255]
+    page.wait_for_timeout(200)
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [246, 245, 241, 255]
+    page.evaluate("h.destroy()")
+
+
+def test_colors_repaint_while_paused_and_keep_state(page: Page, embed_server):
+    """setColors redraws while paused, and only the colours change: the painted
+    cells are the same set, recoloured; the ants are untouched."""
+    load_api(page, embed_server)
+    page.evaluate(
+        "window.h = L.start(c, { ants: 3, cellSize: 8, cellBorder: 0, initialSteps: 4000,"
+        " finalSpeed: 0, alphaRetention: 255 }); h.pause()"
+    )
+    reference = page.evaluate(COLOURED, "c")
+    assert reference, "nothing painted"
+    page.evaluate("h.setColors({ background: '#101010', antSaturation: 0.9, antLightness: 0.4 })")
+    after = page.evaluate(COLOURED, "c")
+    # Same cells, new colours. (Cells an ant set and another one cleared again
+    # are not painted by either, and the grey cells are not "coloured".)
+    assert after and set(after) <= set(reference) and len(after) > 0.5 * len(reference)
+    assert page.evaluate(PIXEL, ["c", 1, 1]) == [16, 16, 16, 255]
+    assert page.evaluate("h.antCount()") == 3
+    page.evaluate("h.destroy()")
+
+
+def test_colors_transparent_background_and_no_haze(page: Page, embed_server):
+    """`background: 'transparent'` lets the page through, also with a fade;
+    after a palette switch no pixel keeps a blend of the old palette."""
+    load_api(page, embed_server)
+    page.evaluate(
+        "window.h = L.start(c, { speedupFrames: 0, finalSpeed: 30, alphaRetention: 200, cellSize: 10,"
+        " cellBorder: 0, colors: { background: '#ff0000', cellOff: '#ff0000' } })"
+    )
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [255, 0, 0, 255]
+    page.wait_for_timeout(200)
+    page.evaluate("h.setColors({ background: 'transparent', cellOff: 'transparent', border: 'transparent' })")
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [0, 0, 0, 0]
+    page.wait_for_timeout(400)
+    # Far from the ants (start at 0.8, 0.75): still fully transparent, not pink.
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [0, 0, 0, 0]
+    assert page.evaluate(PIXEL, ["c", 20, 290]) == [0, 0, 0, 0]
+    # Back to an opaque palette: the fade converges on it, never on the old red.
+    page.evaluate("h.setColors({ background: '#001020', cellOff: '#001020' })")
+    page.wait_for_timeout(400)
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [0, 16, 32, 255]
+    page.evaluate("h.destroy()")
+
+
+def test_colors_options_and_invalid_values(page: Page, embed_server):
+    """`options.colors` applies from the first frame; invalid or missing fields
+    keep the current value; every CSS colour syntax works."""
+    load_api(page, embed_server)
+    page.evaluate(
+        f"window.h = L.start(c, {{ ...{FAST}, colors: {{ background: 'rgb(10 20 30)', cellOff: 'nonsense' }} }})"
+    )
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [10, 20, 30, 255]
+    page.evaluate("h.setColors({ background: 42, cellOff: 'var(--x)' }); h.setColors(null); h.setColors()")
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [10, 20, 30, 255]
+    page.evaluate("h.setColors({ background: 'hsl(120 100% 25%)' })")
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [0, 128, 0, 255]
+    page.evaluate("h.destroy(); h.setColors({ background: 'red' })")  # no-op after destroy
+    assert page.evaluate(PIXEL, ["c", 3, 3]) == [0, 128, 0, 255]

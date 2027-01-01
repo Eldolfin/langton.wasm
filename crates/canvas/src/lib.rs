@@ -19,6 +19,8 @@ export function batch_fill_rects(ctx, data) {
         const g = data[i + 5];
         const b = data[i + 6];
         const a = data[i + 7];
+        // Translucent colours replace what is under them instead of blending.
+        if (a < 255) ctx.clearRect(x, y, w, h);
         ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',' + (a / 255) + ')';
         ctx.fillRect(x, y, w, h);
         i += 8;
@@ -76,6 +78,8 @@ pub struct Canvas {
     flush_buf: Vec<u16>,
     /// Remove the element from the DOM on drop (false for host-owned canvases)
     remove_on_drop: bool,
+    /// Colour of the cell borders; `None` = the inverse of the cell's colour
+    border_color: Option<Color>,
 }
 
 impl Drop for Canvas {
@@ -235,6 +239,7 @@ impl Canvas {
             last_cell_size: 0,
             flush_buf: vec![],
             remove_on_drop: true,
+            border_color: None,
         }
     }
 
@@ -264,12 +269,19 @@ impl Canvas {
             last_cell_size: 0,
             flush_buf: vec![],
             remove_on_drop: true,
+            border_color: None,
         }
     }
 
     /// Leave the element (and its pixels) in place when this `Canvas` is dropped.
     pub fn keep_element_on_drop(&mut self) {
         self.remove_on_drop = false;
+    }
+
+    /// Fixed colour for the cell borders (`None`: inverse of each cell's colour).
+    /// Takes effect on the cells drawn from now on.
+    pub fn set_border_color(&mut self, color: Option<Color>) {
+        self.border_color = color;
     }
 
     /// Set the backing store to `width`x`height` pixels (at least 1x1) and
@@ -366,6 +378,13 @@ impl Canvas {
     }
 
     pub fn clear(&mut self, color: Color) {
+        // Transparent first: a translucent `color` must not blend with old pixels.
+        self.context.clear_rect(
+            0.0,
+            0.0,
+            self.canvas_width as f64,
+            self.canvas_height as f64,
+        );
         self.context.set_fill_style_str(&color.to_css_color());
         self.context.fill_rect(
             0.0,
@@ -504,7 +523,7 @@ impl Canvas {
                 let ix = (*x * cell_size) as u16;
                 let iy = (*y * cell_size) as u16;
 
-                let inv = color.invert();
+                let inv = self.border_color.unwrap_or_else(|| color.invert());
                 let (r, g, b, a) = color_components(inv);
                 buf.extend_from_slice(&[
                     ix, iy, cs as u16, cs as u16, r as u16, g as u16, b as u16, a as u16,
