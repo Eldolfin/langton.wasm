@@ -70,3 +70,10 @@ debug = true
 [profile.embed]
 inherits = "release"
 opt-level = "z"
+# Hot simulation/render path stays speed-optimised.
+[profile.embed.package.langton]
+opt-level = 3
+[profile.embed.package.canvas]
+opt-level = 3
+[profile.embed.package.engine]
+opt-level = 3
