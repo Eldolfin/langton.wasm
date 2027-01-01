@@ -329,6 +329,27 @@ impl Game {
         self.ants.len()
     }
 
+    /// Grid size in cells: (columns, rows).
+    pub fn grid_size(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    /// Turn cell (`x`, `y`) on, as if an ant had just flipped it. Returns the
+    /// colour to draw, or `None` when the cell is outside the grid or already on.
+    pub fn seed(&mut self, x: usize, y: usize) -> Option<Color> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        let index = x * self.height + y;
+        if self.board[index].is_some() {
+            return None;
+        }
+        // Not an ant's id: no ant owns a seeded cell (hue 0 in `repaint` too).
+        self.board[index] = Some(usize::MAX);
+        let config = self.config.borrow();
+        Some(self.ant_color(0.0, &config))
+    }
+
     /// Cap the number of ants; the oldest ones are removed if there are more.
     pub fn set_max_ants(&mut self, max_ants: usize) {
         self.max_ants = max_ants;
@@ -567,5 +588,29 @@ mod tests {
             g.board.clone(),
         );
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn seed_ignores_out_of_range_cells() {
+        let mut g = game(4, 3);
+        assert!(g.seed(0, 0).is_some());
+        assert!(g.seed(3, 2).is_some());
+        assert!(g.seed(4, 0).is_none(), "x == width");
+        assert!(g.seed(0, 3).is_none(), "y == height");
+        assert!(g.seed(usize::MAX, 0).is_none());
+        assert!(g.seed(0, usize::MAX).is_none());
+        assert_eq!(g.board.iter().flatten().count(), 2);
+        assert_eq!(g.grid_size(), (4, 3));
+    }
+
+    #[test]
+    fn seed_is_simulation_state() {
+        let mut g = game(4, 3);
+        assert!(g.seed(1, 2).is_some());
+        assert!(g.seed(1, 2).is_none(), "already on: nothing to redraw");
+        assert!(g.board[3 + 2].is_some());
+        // Kept by a resize like any other cell.
+        g.on_canvas_resize(6, 5);
+        assert!(g.board[5 + 2].is_some());
     }
 }

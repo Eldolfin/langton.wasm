@@ -73,6 +73,9 @@ interface Handle {
   antCount(): number;
   setMaxAnts(n: number): void;
   setColors(colors: Colors): void;      // omitted or invalid fields keep their value
+  // One byte per cell, row-major, width*height bytes; non-zero turns the cell on.
+  seed(bits: Uint8Array, width: number, height: number, cellX: number, cellY: number): void;
+  gridSize(): { cols: number; rows: number }; // the grid, in cells
 }
 ```
 
@@ -109,6 +112,16 @@ Behaviour:
   the per-frame fade (`alphaRetention`) then fades towards transparent, so the
   page shows through. For a dark page use e.g.
   `{ background: "#131210", border: "rgba(255,255,255,.12)", antSaturation: 1, antLightness: 0.6 }`.
+- **Seeding**: `seed(bits, width, height, cellX, cellY)` turns on the cells
+  of a bitmap whose top-left corner is cell (`cellX`, `cellY`) (row 0 is the
+  top of the canvas). Zero bytes leave a cell alone (they never turn one off),
+  cells outside the grid (including negative ones) are ignored, so is a cell
+  that is already on, and a short array is read as far as it goes. Seeded cells
+  are real state: drawn like the cells ants switch on (same colour, same
+  fade), kept by resizes, and an ant stepping on one turns it off. They are
+  drawn on the next frame, at once when paused. `gridSize()` gives the grid in
+  cells to centre a bitmap (`cols` and `rows` follow the canvas size); after
+  `destroy()` it is `{ cols: 0, rows: 0 }`.
 - **Pause**: `pause()` cancels the pending animation frame, the canvas keeps
   its last frame; `resume()` continues where it stopped (the speed ramp-up
   does not restart). Both are idempotent. A hidden tab needs nothing: the browser stops

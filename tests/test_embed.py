@@ -493,3 +493,51 @@ def test_colors_options_and_invalid_values(page: Page, embed_server):
     assert page.evaluate(PIXEL, ["c", 3, 3]) == [0, 128, 0, 255]
     page.evaluate("h.destroy(); h.setColors({ background: 'red' })")  # no-op after destroy
     assert page.evaluate(PIXEL, ["c", 3, 3]) == [0, 128, 0, 255]
+
+
+def test_api_seed_bitmap(page: Page, embed_server):
+    """seed() draws a 3x3 block before any ant moves, ignores out-of-range
+    cells, and a seeded cell is real state: an ant stepping on it flips it off."""
+    load_api(page, embed_server)
+    # cellSize 10 without border: cell (cx, cy) is the pixel square at (10cx, 10cy).
+    page.evaluate(
+        "window.h = L.start(c, { ants: 0, cellSize: 10, cellBorder: 0, finalSpeed: 0,"
+        " speedupFrames: 0, alphaRetention: 255 })"
+    )
+    assert page.evaluate("h.gridSize()") == {"cols": 40, "rows": 30}
+    bg = page.evaluate(PIXEL, ["c", 5, 5])
+    # 3x3 block with a hole (zero bytes stay off) at (6, 6), plus cells that
+    # fall outside the grid (negative, or past the last column) and a short array.
+    page.evaluate("h.seed(new Uint8Array([1, 2, 255, 1, 0, 1, 1, 1, 1]), 3, 3, 5, 5)")
+    page.evaluate("h.seed(new Uint8Array([1, 1, 1, 1]), 2, 2, -1, -1)")  # only (0, 0) is inside
+    page.evaluate("h.seed(new Uint8Array([1, 1, 1, 1]), 2, 2, 39, 29)")  # only (39, 29) is inside
+    page.evaluate("h.seed(new Uint8Array([1, 1]), 4, 4, 20, 20)")  # fewer bytes than width*height
+    page.wait_for_timeout(200)  # a frame or two: nothing else may move (finalSpeed 0)
+    px = lambda cx, cy: page.evaluate(PIXEL, ["c", cx * 10 + 5, cy * 10 + 5])
+    on = px(5, 5)
+    assert on != bg
+    for cx in range(5, 8):
+        for cy in range(5, 8):
+            assert px(cx, cy) == (bg if (cx, cy) == (6, 6) else on), (cx, cy)
+    assert px(0, 0) == on and px(39, 29) == on
+    assert px(20, 20) == on and px(21, 20) == on and px(22, 20) == bg
+    assert px(4, 4) == bg and px(8, 8) == bg and px(1, 1) == bg and px(38, 28) == bg
+    # No error, and the same cell again is a no-op.
+    page.evaluate("h.seed(new Uint8Array([1]), 1, 1, 5, 5)")
+
+    # An ant on a seeded cell treats it as on: it turns the cell off.
+    page.evaluate("h.destroy()")
+    page.evaluate(
+        "window.h = L.start(c, { ants: 0, cellSize: 10, cellBorder: 0, finalSpeed: 1,"
+        " speedupFrames: 0, alphaRetention: 255 })"
+    )
+    page.evaluate("h.pause(); h.seed(new Uint8Array([1]), 1, 1, 10, 10); h.resume()")
+    page.wait_for_timeout(100)
+    assert page.evaluate(PIXEL, ["c", 105, 105]) != bg
+    page.evaluate("h.spawnAnt(105, 105)")
+    page.wait_for_function(
+        f"() => ({PIXEL})(['c', 105, 105]).join() === '{','.join(map(str, bg))}'",
+        timeout=5_000,
+    )
+    page.evaluate("h.destroy(); h.seed(new Uint8Array([1]), 1, 1, 1, 1)")  # no-op afterwards
+    assert page.evaluate("h.gridSize()") == {"cols": 0, "rows": 0}
