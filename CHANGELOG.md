@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+- New entry `@codeberg/langton/worker`: `start()` with the same options and
+  handle, simulating and drawing in a worker (`OffscreenCanvas`), with a
+  fallback to the main thread. The page stays smooth at any speed. See
+  "Worker rendering" in the README for the differences.
+- `@codeberg/langton/debug`: `start_langton_ant()` runs the animation in a
+  worker too, the panel stays on the page. Same API and same DOM; the panel and
+  the canvas now appear once the worker has loaded instead of synchronously,
+  and the step counter is updated about 10 times per second.
+- The default entry is unchanged.
+
 ## 0.2.0
 
 The npm package `@codeberg/langton` now ships the slim embed by default.
