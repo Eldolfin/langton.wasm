@@ -190,6 +190,11 @@ impl<T: Copy> Param<T> {
     pub fn get(&self) -> T {
         *self.inner.read().unwrap()
     }
+
+    /// Change the value, for every clone of this `Param` (the sliders do the same).
+    pub fn set(&self, value: T) {
+        *self.inner.write().unwrap() = value;
+    }
 }
 
 impl<T: Copy> Clone for Param<T> {

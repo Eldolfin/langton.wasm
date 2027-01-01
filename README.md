@@ -30,6 +30,9 @@ declarations). See [CHANGELOG.md](./CHANGELOG.md).
 import { start } from "@codeberg/langton";            // slim embed (handle API below), ~53 KB of WASM
 const handle = start(canvas, { ants: 3 });
 
+// Same `start()`, simulating and drawing in a worker ("Worker rendering" below):
+import { start as startInWorker } from "@codeberg/langton/worker";
+
 // Full build with the `?debug` panel and `start_langton_ant()`; load it on demand:
 const { start_langton_ant } = await import("@codeberg/langton/debug");
 ```
@@ -154,6 +157,38 @@ Behaviour:
 - A running animation keeps itself alive even if you drop the handle; a
   paused one whose handle is dropped is never freed, so `destroy()` it.
 
+### Worker rendering
+
+`@codeberg/langton/worker` (`crates/embed/pkg/start-worker.js` in the web build)
+exports a `start()` with the same options and the same `Handle`, which runs the
+simulation and the drawing in a worker on an `OffscreenCanvas`. Use it for high
+speeds or many ants: the page stays smooth whatever the simulation costs. The
+ants themselves do not get faster, and at the default speed it makes no visible
+difference, so the main-thread `start()` stays the default. The differences:
+
+- **Asynchronous**: `start()` returns at once and the first frame (with
+  `initialSteps`) comes when the worker has loaded. Calls made before that are
+  queued; `antCount()` and `gridSize()` answer immediately.
+- **The canvas is handed over for good**: `getContext()` on it throws, and it
+  cannot be started a second time, even after `destroy()` (`start()` throws).
+  Use a new `<canvas>`. `drawImage(canvas, ...)` and `captureStream()` work.
+- **destroy()** terminates the worker. Chromium and WebKit keep the last frame
+  on the canvas, Firefox clears it.
+- **Fallback**: without `transferControlToOffscreen`, when the worker cannot be
+  loaded or draw, or when the canvas already has a context, it runs on the main
+  thread (the default entry is loaded on demand).
+
+The worker loads the same WASM file as the default entry (emitted once by the
+bundler). It is a module worker
+(`new Worker(new URL("./worker.js", import.meta.url), { type: "module" })`,
+which Vite and webpack 5 bundle); a CSP must allow it (`worker-src`).
+
+`start_langton_ant()` of the debug build works that way too: only the panel
+runs on the page.
+
+### Legacy full-page background
+
 `start_langton_ant()` (full-page background, creates its own canvas) is still
 exported. `just build-embed-debug` builds the same module with the interactive
-`?debug` panel for `start_langton_ant()` into `crates/embed/pkg-debug`.
+`?debug` panel for `start_langton_ant()` into `crates/embed/pkg-debug`: call
+`init()` of `langton_embed.js`, then `start_langton_ant()` of `debug.js`.

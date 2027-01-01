@@ -86,8 +86,12 @@ def test_embed_starts(page: Page, embed_server):
     assert page.evaluate("window.__rafCalls") > before, "animation loop is not running"
 
 
+@pytest.mark.timeout(90)
 def test_embed_draws(page: Page, embed_server):
     """Slim build: ants eventually paint cells (default speed ramp-up is slow)."""
+    # The ramp-up makes the first step at frame 338: small canvas (cheap frames)
+    # and a long timeout, or runners below 17 fps fail whatever the code does.
+    page.set_viewport_size({"width": 400, "height": 300})
     load_embed(page, embed_server)
     page.wait_for_function(
         """() => {
@@ -107,7 +111,7 @@ def test_embed_draws(page: Page, embed_server):
             }
             return false;
         }""",
-        timeout=20_000,
+        timeout=60_000,
         polling=500,
     )
 
